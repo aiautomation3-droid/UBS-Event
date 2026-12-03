@@ -1,0 +1,864 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { env } from "../../config/env.js";
+import {
+  ALL_18_CATEGORIES,
+  ATTENDANCE_VALUES,
+  EVENT_YEAR,
+  GENDERS,
+  MAX_YOB,
+  MIN_YOB,
+  STUDENT_STATUSES
+} from "../../config/eventRules.js";
+import { ApiError } from "../../shared/utils/apiError.js";
+import {
+  generateStudentId,
+  getAgeFromYob,
+  getCategoryInfo,
+  getCounterKey
+} from "../../shared/utils/categoryHelper.js";
+import { classifyNameChange } from "../../shared/utils/levenshtein.js";
+import { verifyDocumentAgainstStudent } from "../../shared/utils/documentVerifier.js";
+import {
+  detectRealFileType,
+  readDecryptedDocument,
+  sanitizeDocumentBuffer,
+  saveEncryptedDocument
+} from "../../shared/utils/secureFileStorage.js";
+import { School } from "../schools/school.model.js";
+import { getSchoolStats } from "../schools/school.service.js";
+import { IdCounter } from "./idCounter.model.js";
+import { Student } from "./student.model.js";
+
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function sanitizeDocMeta(doc, uid, docType, docUrlBase = "/api/teacher/students") {
+  if (!doc) return null;
+  return {
+    fileName: doc.fileName,
+    mimeType: doc.mimeType,
+    ...(docType === "aadhaar" ? { detectedYob: doc.detectedYob } : {}),
+    verification: doc.verification || null,
+    uploadedAt: doc.uploadedAt,
+    url: `${docUrlBase}/${uid}/documents/${docType}`
+  };
+}
+
+export function formatStudentResponse(doc, { docUrlBase = "/api/teacher/students" } = {}) {
+  const s = typeof doc.toObject === "function" ? doc.toObject() : doc;
+  const category = getCategoryInfo(s.gender, s.yob, EVENT_YEAR);
+  const populatedSchool =
+    s.schoolId && typeof s.schoolId === "object" && s.schoolId._id
+      ? {
+          id: String(s.schoolId._id),
+          code: s.schoolId.code,
+          name: s.schoolId.name,
+          area: s.schoolId.area
+        }
+      : null;
+
+  return {
+    id: String(s._id),
+    uid: s.uid,
+    schoolId: populatedSchool ? populatedSchool.id : String(s.schoolId),
+    ...(populatedSchool ? { school: populatedSchool } : {}),
+    studentId: s.studentId,
+    originalStudentId: s.originalStudentId,
+    seqNum: s.seqNum,
+    name: s.name,
+    firstName: s.firstName || "",
+    lastName: s.lastName || "",
+    originalName: s.originalName,
+    csvCategory: s.csvCategory || "",
+    nation: s.nation || "IND",
+    eventCode: s.eventCode || "AKC",
+    gender: s.gender,
+    yob: s.yob,
+    originalYob: s.originalYob,
+    age: category.age,
+    category,
+    isWalkIn: Boolean(s.isWalkIn),
+    attendance: s.attendance,
+    status: s.status,
+    absentReason: s.absentReason,
+    absentNotes: s.absentNotes,
+    rejectReason: s.rejectReason,
+    rejectNotes: s.rejectNotes,
+    nameChangeSeverity: s.nameChangeSeverity,
+    nameSimilarity: s.nameSimilarity,
+    nameChangeResolved: Boolean(s.nameChangeResolved),
+    documents: {
+      aadhaar: sanitizeDocMeta(s.aadhaarDoc, s.uid, "aadhaar", docUrlBase),
+      idCard: sanitizeDocMeta(s.idCardDoc, s.uid, "idCard", docUrlBase)
+    },
+    updatedAt: s.updatedAt,
+    createdAt: s.createdAt
+  };
+}
+
+async function deleteStoredFileIfExists(storedPath) {
+  if (!storedPath) return;
+  const absPath = path.resolve(env.uploadDir, storedPath);
+  if (!absPath.startsWith(path.resolve(env.uploadDir))) return;
+  await fs.unlink(absPath).catch((err) => {
+    if (err.code !== "ENOENT") {
+      console.warn("Could not delete old uploaded file:", err.message);
+    }
+  });
+}
+
+function validateYob(yobValue) {
+  const yob = Number(yobValue);
+  if (!Number.isInteger(yob) || yob < MIN_YOB || yob > MAX_YOB) {
+    throw ApiError.badRequest(`Year of Birth must be an integer between ${MIN_YOB} and ${MAX_YOB}`);
+  }
+  return yob;
+}
+
+/**
+ * Lists students belonging exclusively to the teacher's assigned school.
+ */
+export async function listTeacherStudents(schoolId, { status = "all", categoryId = "all", search = "" } = {}) {
+  const filter = { schoolId };
+
+  if (status && status !== "all") {
+    if (!STUDENT_STATUSES.includes(status)) {
+      throw ApiError.badRequest(`Invalid status filter: ${status}`);
+    }
+    filter.status = status;
+  }
+
+  if (categoryId && categoryId !== "all") {
+    const bracket = ALL_18_CATEGORIES.find((c) => c.id === categoryId);
+    if (!bracket) {
+      throw ApiError.badRequest(`Invalid category filter: ${categoryId}`);
+    }
+    filter.gender = bracket.gender;
+    filter.yob = {
+      $gte: EVENT_YEAR - bracket.maxAge,
+      $lte: EVENT_YEAR - bracket.minAge
+    };
+  }
+
+  const trimmedSearch = String(search || "").trim();
+  if (trimmedSearch) {
+    const regex = new RegExp(escapeRegex(trimmedSearch), "i");
+    filter.$or = [{ name: regex }, { studentId: regex }, { uid: regex }];
+  }
+
+  const [students, stats] = await Promise.all([
+    Student.find(filter).sort({ isWalkIn: -1, uid: 1 }).lean(),
+    getSchoolStats(schoolId)
+  ]);
+
+  return {
+    students: students.map(formatStudentResponse),
+    stats
+  };
+}
+
+/**
+ * Registers a walk-in student under the teacher's assigned school with atomic IDs.
+ */
+export async function createWalkInStudent({ schoolId, userId, payload = {} }) {
+  const name = String(payload.name || "New Student").trim();
+  if (!name) {
+    throw ApiError.badRequest("Student name cannot be empty");
+  }
+
+  const gender = payload.gender || "Girl";
+  if (!GENDERS.includes(gender)) {
+    throw ApiError.badRequest("Gender must be Girl or Boy");
+  }
+
+  const yob = validateYob(payload.yob ?? 2016);
+  const age = getAgeFromYob(yob, EVENT_YEAR);
+
+  const uidSeq = await IdCounter.getNextSeq("student-uid");
+  const uid = `STU-${String(uidSeq).padStart(4, "0")}`;
+
+  const seqNum = await IdCounter.getNextSeq(getCounterKey(gender, age, EVENT_YEAR));
+  const studentId = generateStudentId(gender, yob, seqNum, EVENT_YEAR);
+
+  const created = await Student.create({
+    uid,
+    schoolId,
+    studentId,
+    originalStudentId: studentId,
+    seqNum,
+    name,
+    originalName: name,
+    gender,
+    yob,
+    originalYob: yob,
+    isWalkIn: true,
+    attendance: "Present",
+    status: "pending",
+    updatedBy: userId
+  });
+
+  const stats = await getSchoolStats(schoolId);
+  return {
+    student: formatStudentResponse(created),
+    stats
+  };
+}
+
+/**
+ * Updates, verifies, marks absent, or rejects a student scoped to the teacher's school.
+ */
+export async function updateTeacherStudent({ schoolId, userId, uid, payload = {} }) {
+  const student = await Student.findOne({ uid: String(uid).toUpperCase(), schoolId });
+  if (!student) {
+    throw ApiError.notFound("Student not found in your school");
+  }
+
+  const trimmedName = String(payload.name ?? student.name).trim();
+  if (!trimmedName) {
+    throw ApiError.badRequest("Student name cannot be empty");
+  }
+
+  const gender = payload.gender ?? student.gender;
+  if (!GENDERS.includes(gender)) {
+    throw ApiError.badRequest("Gender must be Girl or Boy");
+  }
+
+  const yob = validateYob(payload.yob ?? student.yob);
+  const nextStatus = payload.status || "confirmed";
+  if (!STUDENT_STATUSES.includes(nextStatus)) {
+    throw ApiError.badRequest(`Invalid status: ${nextStatus}`);
+  }
+
+  let attendance = payload.attendance ?? student.attendance;
+  if (!ATTENDANCE_VALUES.includes(attendance)) {
+    throw ApiError.badRequest("Attendance must be Present or Absent");
+  }
+
+  if (nextStatus === "confirmed") {
+    const category = getCategoryInfo(gender, yob, EVENT_YEAR);
+    if (!category.valid) {
+      throw ApiError.badRequest(
+        "Age is outside 6–15 years. Fix YOB or reject player for age mismatch."
+      );
+    }
+    if (!student.aadhaarDoc?.storedPath && !student.idCardDoc?.storedPath) {
+      throw ApiError.badRequest(
+        "Please upload either Aadhaar Card or School ID Card before confirming."
+      );
+    }
+
+    const uploadedDocs = [
+      { label: "Aadhaar Card", doc: student.aadhaarDoc },
+      { label: "School ID Card", doc: student.idCardDoc }
+    ].filter((item) => item.doc?.storedPath);
+
+    const failedDoc = uploadedDocs.find(
+      (item) => item.doc.verification && item.doc.verification.status !== "matched"
+    );
+    if (failedDoc) {
+      throw ApiError.badRequest(
+        failedDoc.doc.verification?.mismatchReason ||
+          `${failedDoc.label} does not match this student. Please upload a valid ${failedDoc.label} or remove it before confirming.`
+      );
+    }
+
+    const hasMatchedDoc = uploadedDocs.some(
+      (item) => item.doc.verification?.status === "matched"
+    );
+    if (!hasMatchedDoc) {
+      throw ApiError.badRequest(
+        "Document verification is required. Please re-upload a clear Aadhaar Card or School ID Card matching the student's name."
+      );
+    }
+    attendance = "Present";
+    student.absentReason = "";
+    student.absentNotes = "";
+    student.rejectReason = "";
+    student.rejectNotes = "";
+  } else if (nextStatus === "absent") {
+    const reason = String(payload.absentReason || "").trim();
+    if (!reason) {
+      throw ApiError.badRequest("Reason for Not Coming is required");
+    }
+    attendance = "Absent";
+    student.absentReason = reason;
+    student.absentNotes = String(payload.absentNotes || "").trim();
+    student.rejectReason = "";
+    student.rejectNotes = "";
+  } else if (nextStatus === "rejected") {
+    const reason = String(payload.rejectReason || "").trim();
+    if (!reason) {
+      throw ApiError.badRequest("Rejection reason is required");
+    }
+    student.rejectReason = reason;
+    student.rejectNotes = String(payload.rejectNotes || "").trim() || reason;
+    student.absentReason = "";
+    student.absentNotes = "";
+  }
+
+  if (gender !== student.gender || yob !== student.yob) {
+    const newAge = getAgeFromYob(yob, EVENT_YEAR);
+    const nextSeq = await IdCounter.getNextSeq(getCounterKey(gender, newAge, EVENT_YEAR));
+    student.seqNum = nextSeq;
+    student.studentId = generateStudentId(gender, yob, nextSeq, EVENT_YEAR);
+  }
+
+  const nameDiff = classifyNameChange(student.originalName, trimmedName);
+  const nameActuallyChanged = trimmedName !== student.name;
+
+  student.name = trimmedName;
+  student.gender = gender;
+  student.yob = yob;
+  student.attendance = attendance;
+  student.status = nextStatus;
+  student.nameChangeSeverity = nameDiff.severity;
+  student.nameSimilarity = nameDiff.similarity;
+
+  if (nameDiff.severity === "major" && nameActuallyChanged) {
+    student.nameChangeResolved = false;
+  } else if (nameDiff.severity === "none") {
+    student.nameChangeResolved = false;
+  }
+
+  student.updatedBy = userId;
+  await student.save();
+
+  const stats = await getSchoolStats(schoolId);
+  return {
+    student: formatStudentResponse(student),
+    stats
+  };
+}
+
+/**
+ * Uploads Aadhaar or School ID Card for a student and optionally auto-updates YOB from Aadhaar.
+ */
+export async function uploadStudentDocument({
+  schoolId,
+  userId,
+  uid,
+  docType,
+  file,
+  detectedYobInput
+}) {
+  if (!["aadhaar", "idCard"].includes(docType)) {
+    throw ApiError.badRequest("Document type must be 'aadhaar' or 'idCard'");
+  }
+
+  if (!file?.buffer?.length) {
+    throw ApiError.badRequest("Document file is required");
+  }
+
+  const realType = detectRealFileType(file.buffer);
+  if (!realType) {
+    throw ApiError.badRequest(
+      "Unsupported or corrupted file. Only real JPG, PNG, WEBP, or PDF files are allowed."
+    );
+  }
+
+  const student = await Student.findOne({ uid: String(uid).toUpperCase(), schoolId });
+  if (!student) {
+    throw ApiError.notFound("Student not found in your school");
+  }
+
+  const verification = await verifyDocumentAgainstStudent({
+    buffer: file.buffer,
+    realType,
+    docType,
+    student
+  });
+
+  const { cleanBuffer, mimeType: cleanMimeType } = await sanitizeDocumentBuffer(
+    file.buffer,
+    realType
+  );
+  const storedName = await saveEncryptedDocument(cleanBuffer);
+
+  const verificationPayload = {
+    status: verification.status,
+    extractedName: verification.extractedName,
+    nameSimilarity: verification.nameSimilarity,
+    mismatchReason: verification.mismatchReason,
+    checkedAt: verification.checkedAt
+  };
+
+  let autoUpdated = null;
+
+  try {
+    if (docType === "aadhaar") {
+      await deleteStoredFileIfExists(student.aadhaarDoc?.storedPath);
+
+      let detectedYob = null;
+      if (detectedYobInput !== undefined && detectedYobInput !== null && detectedYobInput !== "") {
+        detectedYob = validateYob(detectedYobInput);
+      } else if (
+        verification.detectedYob &&
+        verification.detectedYob >= MIN_YOB &&
+        verification.detectedYob <= MAX_YOB
+      ) {
+        detectedYob = verification.detectedYob;
+      } else {
+        const match = String(file.originalname || "").match(/(200[7-9]|201[0-9]|202[0-2])/);
+        if (match) {
+          detectedYob = Number(match[1]);
+        }
+      }
+
+      student.aadhaarDoc = {
+        fileName: file.originalname,
+        storedPath: storedName,
+        mimeType: cleanMimeType,
+        detectedYob,
+        verification: verificationPayload,
+        uploadedAt: new Date()
+      };
+
+      if (
+        verification.status === "matched" &&
+        detectedYob &&
+        detectedYob !== student.yob
+      ) {
+        const oldYob = student.yob;
+        const oldStudentId = student.studentId;
+        const newAge = getAgeFromYob(detectedYob, EVENT_YEAR);
+        const nextSeq = await IdCounter.getNextSeq(getCounterKey(student.gender, newAge, EVENT_YEAR));
+
+        student.yob = detectedYob;
+        student.seqNum = nextSeq;
+        student.studentId = generateStudentId(student.gender, detectedYob, nextSeq, EVENT_YEAR);
+
+        autoUpdated = {
+          oldYob,
+          newYob: detectedYob,
+          oldStudentId,
+          newStudentId: student.studentId
+        };
+      }
+    } else {
+      await deleteStoredFileIfExists(student.idCardDoc?.storedPath);
+      student.idCardDoc = {
+        fileName: file.originalname,
+        storedPath: storedName,
+        mimeType: cleanMimeType,
+        detectedYob: verification.detectedYob || null,
+        verification: verificationPayload,
+        uploadedAt: new Date()
+      };
+    }
+
+    student.updatedBy = userId;
+    await student.save();
+  } catch (err) {
+    await deleteStoredFileIfExists(storedName);
+    throw err;
+  }
+
+  return {
+    student: formatStudentResponse(student),
+    autoUpdated,
+    verification: verificationPayload
+  };
+}
+
+/**
+ * Resolves a stored student document file path for authenticated preview/download.
+ */
+export async function getStudentDocumentFile({ schoolId, uid, docType }) {
+  if (!["aadhaar", "idCard"].includes(docType)) {
+    throw ApiError.badRequest("Document type must be 'aadhaar' or 'idCard'");
+  }
+
+  const student = await Student.findOne({ uid: String(uid).toUpperCase(), schoolId }).lean();
+  if (!student) {
+    throw ApiError.notFound("Student not found in your school");
+  }
+
+  const doc = docType === "aadhaar" ? student.aadhaarDoc : student.idCardDoc;
+  if (!doc?.storedPath) {
+    throw ApiError.notFound("Document not uploaded");
+  }
+
+  const absPath = path.resolve(env.uploadDir, doc.storedPath);
+  if (!absPath.startsWith(path.resolve(env.uploadDir))) {
+    throw ApiError.forbidden("Invalid document path");
+  }
+
+  let buffer;
+  try {
+    buffer = await readDecryptedDocument(absPath);
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      throw ApiError.notFound("Document file not found in storage");
+    }
+    throw ApiError.badRequest("Could not decrypt document");
+  }
+
+  return {
+    buffer,
+    mimeType: doc.mimeType,
+    fileName: doc.fileName
+  };
+}
+
+/**
+ * Deletes an uploaded Aadhaar or School ID document from a student record and disk.
+ */
+export async function deleteStudentDocument({ schoolId, userId, uid, docType }) {
+  if (!["aadhaar", "idCard"].includes(docType)) {
+    throw ApiError.badRequest("Document type must be 'aadhaar' or 'idCard'");
+  }
+
+  const student = await Student.findOne({ uid: String(uid).toUpperCase(), schoolId });
+  if (!student) {
+    throw ApiError.notFound("Student not found in your school");
+  }
+
+  if (docType === "aadhaar") {
+    await deleteStoredFileIfExists(student.aadhaarDoc?.storedPath);
+    student.aadhaarDoc = null;
+  } else {
+    await deleteStoredFileIfExists(student.idCardDoc?.storedPath);
+    student.idCardDoc = null;
+  }
+
+  student.updatedBy = userId;
+  await student.save();
+
+  return {
+    student: formatStudentResponse(student)
+  };
+}
+
+/**
+ * Shared MongoDB filter builder for Admin student directory and CSV export.
+ */
+export async function buildAdminStudentFilter({
+  schoolId = "all",
+  status = "all",
+  categoryId = "all",
+  search = ""
+} = {}) {
+  const filter = {};
+
+  if (schoolId && schoolId !== "all") {
+    filter.schoolId = schoolId;
+  }
+
+  if (status && status !== "all") {
+    if (!STUDENT_STATUSES.includes(status)) {
+      throw ApiError.badRequest(`Invalid status filter: ${status}`);
+    }
+    filter.status = status;
+  }
+
+  if (categoryId && categoryId !== "all") {
+    const bracket = ALL_18_CATEGORIES.find((c) => c.id === categoryId);
+    if (!bracket) {
+      throw ApiError.badRequest(`Invalid category filter: ${categoryId}`);
+    }
+    filter.gender = bracket.gender;
+    filter.yob = {
+      $gte: EVENT_YEAR - bracket.maxAge,
+      $lte: EVENT_YEAR - bracket.minAge
+    };
+  }
+
+  const trimmedSearch = String(search || "").trim();
+  if (trimmedSearch) {
+    const regex = new RegExp(escapeRegex(trimmedSearch), "i");
+    const matchingSchools = await School.find({
+      $or: [{ name: regex }, { code: regex }]
+    })
+      .select("_id")
+      .lean();
+    const schoolIds = matchingSchools.map((sc) => sc._id);
+
+    filter.$or = [
+      { name: regex },
+      { originalName: regex },
+      { studentId: regex },
+      { uid: regex },
+      ...(schoolIds.length ? [{ schoolId: { $in: schoolIds } }] : [])
+    ];
+  }
+
+  return filter;
+}
+
+/**
+ * Lists all minor/major student name changes for Admin review.
+ */
+export async function listNameChangeAlerts() {
+  const docs = await Student.find({
+    nameChangeSeverity: { $in: ["minor", "major"] }
+  })
+    .populate("schoolId", "code name area")
+    .sort({ nameChangeResolved: 1, nameChangeSeverity: 1, updatedAt: -1 })
+    .lean();
+
+  // Ensure major alerts come before minor alerts
+  docs.sort((a, b) => {
+    if (a.nameChangeSeverity !== b.nameChangeSeverity) {
+      return a.nameChangeSeverity === "major" ? -1 : 1;
+    }
+    return Number(a.nameChangeResolved) - Number(b.nameChangeResolved);
+  });
+
+  return docs.map((d) => formatStudentResponse(d, { docUrlBase: "/api/admin/students" }));
+}
+
+/**
+ * Marks a student's name change as approved/resolved by Admin.
+ */
+export async function approveNameChange({ uid, userId }) {
+  const student = await Student.findOne({ uid: String(uid).toUpperCase() }).populate(
+    "schoolId",
+    "code name area"
+  );
+  if (!student) {
+    throw ApiError.notFound("Student not found");
+  }
+
+  student.nameChangeResolved = true;
+  student.updatedBy = userId;
+  await student.save();
+
+  return formatStudentResponse(student, { docUrlBase: "/api/admin/students" });
+}
+
+/**
+ * Reverts a student's name back to originalName and clears the name-change alert.
+ */
+export async function revertNameChange({ uid, userId }) {
+  const student = await Student.findOne({ uid: String(uid).toUpperCase() }).populate(
+    "schoolId",
+    "code name area"
+  );
+  if (!student) {
+    throw ApiError.notFound("Student not found");
+  }
+
+  student.name = student.originalName;
+  student.nameChangeSeverity = "none";
+  student.nameSimilarity = 100;
+  student.nameChangeResolved = true;
+  student.updatedBy = userId;
+  await student.save();
+
+  return formatStudentResponse(student, { docUrlBase: "/api/admin/students" });
+}
+
+/**
+ * Lists all rejected players across all schools for Admin review.
+ */
+export async function listRejectedStudents() {
+  const docs = await Student.find({ status: "rejected" })
+    .populate("schoolId", "code name area")
+    .sort({ updatedAt: -1 })
+    .lean();
+
+  return docs.map((d) => formatStudentResponse(d, { docUrlBase: "/api/admin/students" }));
+}
+
+/**
+ * Restores a rejected player back to pending status.
+ */
+export async function restoreRejectedStudent({ uid, userId }) {
+  const student = await Student.findOne({ uid: String(uid).toUpperCase() }).populate(
+    "schoolId",
+    "code name area"
+  );
+  if (!student) {
+    throw ApiError.notFound("Student not found");
+  }
+
+  student.status = "pending";
+  student.rejectReason = "";
+  student.rejectNotes = "";
+  student.updatedBy = userId;
+  await student.save();
+
+  return formatStudentResponse(student, { docUrlBase: "/api/admin/students" });
+}
+
+/**
+ * Lists all absent / not-coming players across all schools.
+ */
+export async function listAbsentStudents() {
+  const docs = await Student.find({ status: "absent" })
+    .populate("schoolId", "code name area")
+    .sort({ updatedAt: -1 })
+    .lean();
+
+  return docs.map((d) => formatStudentResponse(d, { docUrlBase: "/api/admin/students" }));
+}
+
+/**
+ * Paginated directory of students across all schools (Admin only).
+ */
+export async function listAdminDirectory({
+  page = 1,
+  limit = 25,
+  schoolId = "all",
+  status = "all",
+  categoryId = "all",
+  search = ""
+} = {}) {
+  const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
+  const safeLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 25));
+
+  const filter = await buildAdminStudentFilter({ schoolId, status, categoryId, search });
+  const total = await Student.countDocuments(filter);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const boundedPage = Math.min(safePage, totalPages);
+
+  const docs = await Student.find(filter)
+    .populate("schoolId", "code name area")
+    .sort({ uid: 1 })
+    .skip((boundedPage - 1) * safeLimit)
+    .limit(safeLimit)
+    .lean();
+
+  return {
+    students: docs.map((d) => formatStudentResponse(d, { docUrlBase: "/api/admin/students" })),
+    pagination: {
+      page: boundedPage,
+      limit: safeLimit,
+      total,
+      totalPages
+    }
+  };
+}
+
+/**
+ * Allows Admin to register a student directly in MongoDB under a chosen school.
+ */
+export async function adminCreateStudent({ userId, payload = {} }) {
+  const { schoolId, name, gender, yob } = payload;
+  if (!schoolId) {
+    throw ApiError.badRequest("schoolId is required");
+  }
+
+  const school = await School.findById(schoolId).lean();
+  if (!school) {
+    throw ApiError.notFound("Target school not found");
+  }
+
+  const trimmedName = String(name || "").trim();
+  if (!trimmedName) {
+    throw ApiError.badRequest("Student name is required");
+  }
+
+  if (!GENDERS.includes(gender)) {
+    throw ApiError.badRequest("Gender must be Girl or Boy");
+  }
+
+  const validYob = validateYob(yob);
+  const age = getAgeFromYob(validYob, EVENT_YEAR);
+
+  const uidSeq = await IdCounter.getNextSeq("student-uid");
+  const uid = `STU-${String(uidSeq).padStart(4, "0")}`;
+
+  const seqNum = await IdCounter.getNextSeq(getCounterKey(gender, age, EVENT_YEAR));
+  const studentId = generateStudentId(gender, validYob, seqNum, EVENT_YEAR);
+
+  const created = await Student.create({
+    uid,
+    schoolId: school._id,
+    studentId,
+    originalStudentId: studentId,
+    seqNum,
+    name: trimmedName,
+    originalName: trimmedName,
+    gender,
+    yob: validYob,
+    originalYob: validYob,
+    isWalkIn: Boolean(payload.isWalkIn),
+    attendance: "Present",
+    status: "pending",
+    updatedBy: userId
+  });
+
+  await created.populate("schoolId", "code name area");
+  return formatStudentResponse(created, { docUrlBase: "/api/admin/students" });
+}
+
+/**
+ * Resolves any student's uploaded document file path for Admin inspection.
+ */
+export async function adminGetStudentDocumentFile({ uid, docType }) {
+  if (!["aadhaar", "idCard"].includes(docType)) {
+    throw ApiError.badRequest("Document type must be 'aadhaar' or 'idCard'");
+  }
+
+  const student = await Student.findOne({ uid: String(uid).toUpperCase() }).lean();
+  if (!student) {
+    throw ApiError.notFound("Student not found");
+  }
+
+  const doc = docType === "aadhaar" ? student.aadhaarDoc : student.idCardDoc;
+  if (!doc?.storedPath) {
+    throw ApiError.notFound("Document not uploaded");
+  }
+
+  const absPath = path.resolve(env.uploadDir, doc.storedPath);
+  if (!absPath.startsWith(path.resolve(env.uploadDir))) {
+    throw ApiError.forbidden("Invalid document path");
+  }
+
+  let buffer;
+  try {
+    buffer = await readDecryptedDocument(absPath);
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      throw ApiError.notFound("Document file not found in storage");
+    }
+    throw ApiError.badRequest("Could not decrypt document");
+  }
+
+  return {
+    buffer,
+    mimeType: doc.mimeType,
+    fileName: doc.fileName
+  };
+}
+
+/**
+ * Purges all uploaded Aadhaar/School ID encrypted document files from disk and clears student doc metadata.
+ */
+export async function purgeAllDocumentFiles() {
+  let deletedFiles = 0;
+
+  try {
+    const entries = await fs.readdir(env.uploadDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isFile()) {
+        await fs.unlink(path.resolve(env.uploadDir, entry.name)).catch(() => {});
+        deletedFiles += 1;
+      }
+    }
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      throw err;
+    }
+  }
+
+  const result = await Student.updateMany(
+    {
+      $or: [{ aadhaarDoc: { $ne: null } }, { idCardDoc: { $ne: null } }]
+    },
+    {
+      $set: {
+        aadhaarDoc: null,
+        idCardDoc: null
+      }
+    }
+  );
+
+  return {
+    deletedFiles,
+    clearedStudents: result.modifiedCount || 0
+  };
+}
