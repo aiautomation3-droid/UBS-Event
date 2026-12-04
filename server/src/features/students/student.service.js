@@ -250,14 +250,57 @@ export async function updateTeacherStudent({ schoolId, userId, uid, payload = {}
     }
 
     const uploadedDocs = [
-      { label: "Aadhaar Card", doc: student.aadhaarDoc },
-      { label: "School ID Card", doc: student.idCardDoc }
+      { key: "aadhaar", label: "Aadhaar Card", doc: student.aadhaarDoc },
+      { key: "idCard", label: "School ID Card", doc: student.idCardDoc }
     ].filter((item) => item.doc?.storedPath);
+
+    const nameEditedNow =
+      trimmedName.toLowerCase() !== String(student.name || "").trim().toLowerCase();
+
+    for (const item of uploadedDocs) {
+      if (item.doc.verification?.status !== "matched" || nameEditedNow) {
+        const absPath = path.resolve(env.uploadDir, item.doc.storedPath);
+        if (absPath.startsWith(path.resolve(env.uploadDir))) {
+          try {
+            const decryptedBuffer = await readDecryptedDocument(absPath);
+            const realType = detectRealFileType(decryptedBuffer);
+            if (realType) {
+              const freshVer = await verifyDocumentAgainstStudent({
+                buffer: decryptedBuffer,
+                realType,
+                docType: item.key,
+                student,
+                candidateNames: [trimmedName]
+              });
+              item.doc.verification = {
+                status: freshVer.status,
+                extractedName: freshVer.extractedName,
+                nameSimilarity: freshVer.nameSimilarity,
+                mismatchReason: freshVer.mismatchReason,
+                checkedAt: freshVer.checkedAt
+              };
+              student.markModified(item.key === "aadhaar" ? "aadhaarDoc" : "idCardDoc");
+            }
+          } catch (reverifyErr) {
+            console.warn("Document re-verification warning:", reverifyErr?.message || reverifyErr);
+            item.doc.verification = {
+              status: "unreadable",
+              extractedName: "",
+              nameSimilarity: 0,
+              mismatchReason: `Could not re-verify ${item.label} against "${trimmedName}". Please re-upload a clear ${item.label}.`,
+              checkedAt: new Date()
+            };
+            student.markModified(item.key === "aadhaar" ? "aadhaarDoc" : "idCardDoc");
+          }
+        }
+      }
+    }
 
     const failedDoc = uploadedDocs.find(
       (item) => item.doc.verification && item.doc.verification.status !== "matched"
     );
     if (failedDoc) {
+      await student.save();
       throw ApiError.badRequest(
         failedDoc.doc.verification?.mismatchReason ||
           `${failedDoc.label} does not match this student. Please upload a valid ${failedDoc.label} or remove it before confirming.`
@@ -341,7 +384,8 @@ export async function uploadStudentDocument({
   uid,
   docType,
   file,
-  detectedYobInput
+  detectedYobInput,
+  candidateName
 }) {
   if (!["aadhaar", "idCard"].includes(docType)) {
     throw ApiError.badRequest("Document type must be 'aadhaar' or 'idCard'");
@@ -363,11 +407,13 @@ export async function uploadStudentDocument({
     throw ApiError.notFound("Student not found in your school");
   }
 
+  const trimmedCandidate = String(candidateName || "").trim();
   const verification = await verifyDocumentAgainstStudent({
     buffer: file.buffer,
     realType,
     docType,
-    student
+    student,
+    candidateNames: trimmedCandidate ? [trimmedCandidate] : []
   });
 
   const { cleanBuffer, mimeType: cleanMimeType } = await sanitizeDocumentBuffer(

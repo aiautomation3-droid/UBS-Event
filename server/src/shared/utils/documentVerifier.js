@@ -11,12 +11,18 @@ let sharedWorkerPromise = null;
 
 async function getOcrWorker() {
   if (!sharedWorkerPromise) {
-    sharedWorkerPromise = createWorker("eng", 1, {
+    sharedWorkerPromise = createWorker(["eng", "mar"], 1, {
       cachePath: TESSDATA_DIR
-    }).catch((err) => {
-      sharedWorkerPromise = null;
-      throw err;
-    });
+    })
+      .catch(() =>
+        createWorker("eng", 1, {
+          cachePath: TESSDATA_DIR
+        })
+      )
+      .catch((err) => {
+        sharedWorkerPromise = null;
+        throw err;
+      });
   }
   return sharedWorkerPromise;
 }
@@ -31,9 +37,146 @@ function redactSensitiveNumbers(text) {
   return String(text || "").replace(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/g, "XXXX XXXX XXXX");
 }
 
+const DEVA_VOWELS = {
+  "अ": "a",
+  "आ": "aa",
+  "इ": "i",
+  "ई": "ee",
+  "उ": "u",
+  "ऊ": "oo",
+  "ऋ": "ri",
+  "ए": "e",
+  "ऐ": "ai",
+  "ओ": "o",
+  "औ": "au",
+  "अं": "an",
+  "अः": "ah"
+};
+
+const DEVA_CONSONANTS = {
+  "क": "k",
+  "ख": "kh",
+  "ग": "g",
+  "घ": "gh",
+  "ङ": "n",
+  "च": "ch",
+  "छ": "chh",
+  "ज": "j",
+  "झ": "jh",
+  "ञ": "ny",
+  "ट": "t",
+  "ठ": "th",
+  "ड": "d",
+  "ढ": "dh",
+  "ण": "n",
+  "त": "t",
+  "थ": "th",
+  "द": "d",
+  "ध": "dh",
+  "न": "n",
+  "प": "p",
+  "फ": "ph",
+  "ब": "b",
+  "भ": "bh",
+  "म": "m",
+  "य": "y",
+  "र": "r",
+  "ल": "l",
+  "ळ": "l",
+  "व": "v",
+  "श": "sh",
+  "ष": "sh",
+  "स": "s",
+  "ह": "h",
+  "क्ष": "ksh",
+  "ज्ञ": "dny"
+};
+
+const DEVA_MATRAS = {
+  "ा": "a",
+  "ि": "i",
+  "ी": "i",
+  "ु": "u",
+  "ू": "u",
+  "ृ": "ri",
+  "े": "e",
+  "ै": "ai",
+  "ो": "o",
+  "ौ": "au",
+  "ॅ": "e",
+  "ॉ": "o"
+};
+
+const DEVA_SIGNS = {
+  "ं": "n",
+  "ँ": "n",
+  "ः": "h"
+};
+
+const DEVA_DIGITS = {
+  "०": "0",
+  "१": "1",
+  "२": "2",
+  "३": "3",
+  "४": "4",
+  "५": "5",
+  "६": "6",
+  "७": "7",
+  "८": "8",
+  "९": "9"
+};
+
+/**
+ * Transliterates Devanagari (Marathi/Hindi) script into phonetic Latin characters
+ * so Devanagari ID/Aadhaar cards match English student names cleanly.
+ */
+export function transliterateDevanagariToLatin(input) {
+  const chars = Array.from(String(input || ""));
+  let out = "";
+
+  for (let i = 0; i < chars.length; i += 1) {
+    const ch = chars[i];
+    if (ch in DEVA_DIGITS) {
+      out += DEVA_DIGITS[ch];
+      continue;
+    }
+    if (ch === "्" || ch === "़") {
+      continue;
+    }
+    if (ch in DEVA_VOWELS) {
+      out += DEVA_VOWELS[ch];
+      continue;
+    }
+    if (ch in DEVA_SIGNS) {
+      out += DEVA_SIGNS[ch];
+      continue;
+    }
+    if (ch in DEVA_MATRAS) {
+      out += DEVA_MATRAS[ch];
+      continue;
+    }
+    if (ch in DEVA_CONSONANTS) {
+      out += DEVA_CONSONANTS[ch];
+      const next = chars[i + 1];
+      const isNextMatraOrHalant =
+        next === "्" || (next && next in DEVA_MATRAS);
+      const isNextDevaConsonant = next && next in DEVA_CONSONANTS;
+      // Insert implicit schwa 'a' between consonants inside a word
+      if (!isNextMatraOrHalant && isNextDevaConsonant) {
+        out += "a";
+      }
+      continue;
+    }
+    out += ch;
+  }
+
+  return out;
+}
+
 function normalizeWords(value) {
-  const stopWords = new Set(["mr", "mrs", "ms", "miss", "kumari", "shri", "smt", "dr"]);
-  return String(value || "")
+  const stopWords = new Set(["mr", "mrs", "ms", "miss", "kumari", "shri", "smt", "dr", "nav", "name"]);
+  const latinized = transliterateDevanagariToLatin(value);
+  return latinized
     .toLowerCase()
     .replace(/[^a-z\s]/g, " ")
     .replace(/\s+/g, " ")
@@ -78,7 +221,9 @@ export function matchNameAgainstOcrText(rawText, candidateNames = []) {
     bestMatchedLine: ""
   };
 
-  for (const candidate of candidateNames) {
+  const uniqueCandidates = [...new Set(candidateNames.map((n) => String(n || "").trim()).filter(Boolean))];
+
+  for (const candidate of uniqueCandidates) {
     const targetTokens = normalizeWords(candidate);
     if (!targetTokens.length) continue;
 
@@ -142,7 +287,7 @@ export function matchNameAgainstOcrText(rawText, candidateNames = []) {
 }
 
 /**
- * Extracts readable text from an image buffer (local Tesseract) or PDF buffer.
+ * Extracts readable text from an image buffer (local Tesseract eng+mar) or PDF buffer.
  */
 export async function extractDocumentText(buffer, realType) {
   if (realType.kind === "pdf") {
@@ -157,9 +302,10 @@ export async function extractDocumentText(buffer, realType) {
 
   const ocrImage = await sharp(buffer)
     .rotate()
-    .resize({ width: 1600, withoutEnlargement: false })
+    .resize({ width: 1800, withoutEnlargement: false })
     .grayscale()
     .normalize()
+    .sharpen({ sigma: 1 })
     .png()
     .toBuffer();
 
@@ -174,7 +320,7 @@ export async function extractDocumentText(buffer, realType) {
  * Parses a birth year (2005–2022) from OCR text if present near DOB/Year labels or standalone.
  */
 export function extractBirthYearFromText(text) {
-  const safe = String(text || "");
+  const safe = transliterateDevanagariToLatin(String(text || ""));
   const dobMatch = safe.match(/(?:DOB|D\.O\.B|Birth|YOB|Year)[^\d]{0,16}(?:[0-3]?\d[\/\-.][01]?\d[\/\-.])?(200[5-9]|201[0-9]|202[0-2])/i);
   if (dobMatch) {
     return Number(dobMatch[1]);
@@ -187,10 +333,25 @@ export function extractBirthYearFromText(text) {
 }
 
 /**
- * Verifies an uploaded Aadhaar Card or School ID Card against the student's registered details.
+ * Verifies an uploaded Aadhaar Card or School ID Card against the student's registered or edited details.
  */
-export async function verifyDocumentAgainstStudent({ buffer, realType, docType, student }) {
+export async function verifyDocumentAgainstStudent({
+  buffer,
+  realType,
+  docType,
+  student,
+  candidateNames = []
+}) {
   const docLabel = docType === "aadhaar" ? "Aadhaar Card" : "School ID Card";
+  const rawTargets =
+    Array.isArray(candidateNames) && candidateNames.length
+      ? candidateNames
+      : [student.name, student.originalName];
+  const mergedCandidates = rawTargets
+    .map((n) => String(n || "").trim())
+    .filter(Boolean);
+  const displayTarget = mergedCandidates[0] || student.originalName || student.name;
+
   let extractedText = "";
 
   try {
@@ -207,7 +368,7 @@ export async function verifyDocumentAgainstStudent({ buffer, realType, docType, 
     };
   }
 
-  const alphaOnly = extractedText.replace(/[^a-zA-Z0-9]/g, "");
+  const alphaOnly = transliterateDevanagariToLatin(extractedText).replace(/[^a-zA-Z0-9]/g, "");
   if (alphaOnly.length < 6) {
     return {
       status: "unreadable",
@@ -223,10 +384,7 @@ export async function verifyDocumentAgainstStudent({ buffer, realType, docType, 
   }
 
   const detectedYob = extractBirthYearFromText(extractedText);
-  const nameMatch = matchNameAgainstOcrText(extractedText, [
-    student.originalName,
-    student.name
-  ]);
+  const nameMatch = matchNameAgainstOcrText(extractedText, mergedCandidates);
 
   if (!nameMatch.matched) {
     return {
@@ -234,7 +392,7 @@ export async function verifyDocumentAgainstStudent({ buffer, realType, docType, 
       extractedName: nameMatch.bestMatchedLine,
       detectedYob,
       nameSimilarity: nameMatch.similarity,
-      mismatchReason: `Name on uploaded ${docLabel} does not match "${student.originalName}". Please upload this student's own ${docLabel}.`,
+      mismatchReason: `Name on uploaded ${docLabel} does not match "${displayTarget}". Please upload this student's own ${docLabel}.`,
       checkedAt: new Date()
     };
   }

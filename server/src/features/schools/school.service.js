@@ -188,7 +188,22 @@ export async function listAdminSchools({ spellingStatus = "all", search = "" } =
       {
         $group: {
           _id: { schoolId: "$schoolId", status: "$status" },
-          count: { $sum: 1 }
+          count: { $sum: 1 },
+          changedCount: {
+            $sum: {
+              $cond: [
+                {
+                  $or: [
+                    { $ne: ["$name", "$originalName"] },
+                    { $ne: ["$yob", "$originalYob"] },
+                    { $ne: ["$studentId", "$originalStudentId"] }
+                  ]
+                },
+                1,
+                0
+              ]
+            }
+          }
         }
       }
     ]),
@@ -199,13 +214,14 @@ export async function listAdminSchools({ spellingStatus = "all", search = "" } =
   for (const row of studentAgg) {
     const key = String(row._id.schoolId);
     if (!statsMap.has(key)) {
-      statsMap.set(key, { total: 0, confirmed: 0, pending: 0, absent: 0, rejected: 0 });
+      statsMap.set(key, { total: 0, confirmed: 0, pending: 0, absent: 0, rejected: 0, changed: 0 });
     }
     const bucket = statsMap.get(key);
     if (row._id.status in bucket) {
       bucket[row._id.status] = row.count;
     }
     bucket.total += row.count;
+    bucket.changed += row.changedCount || 0;
   }
 
   const teachersBySchool = new Map();
@@ -228,7 +244,8 @@ export async function listAdminSchools({ spellingStatus = "all", search = "" } =
       confirmed: 0,
       pending: 0,
       absent: 0,
-      rejected: 0
+      rejected: 0,
+      changed: 0
     };
     return {
       ...sc,

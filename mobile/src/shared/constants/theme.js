@@ -1,0 +1,42 @@
+export const FONTS = {
+  regular: "Inter_400Regular",
+  medium: "Inter_500Medium",
+  semibold: "Inter_600SemiBold",
+  bold: "Inter_700Bold",
+  extrabold: "Inter_800ExtraBold"
+};
+
+export const COLORS = {
+  bg: "#f1f5f9",
+  surface: "#ffffff",
+  surfaceAlt: "#f8fafc",
+  border: "#e2e8f0",
+  borderStrong: "#cbd5e1",
+  text: "#0f172a",
+  textSecondary: "#334155",
+  textMuted: "#556070",
+  textMuted2: "#556070",
+  darkNav: "#0f172a",
+  primary: "#4f46e5",
+  primaryDark: "#4338ca",
+  primaryDeep: "#3730A3",
+  primarySoft: "#eef2ff",
+  primaryTint: "#E0E7FF",
+  accent: "#FB923C",
+  decorRing: "rgba(255, 255, 255, 0.07)",
+  success: "#059669",
+  successDark: "#047857",
+  successSoft: "#d1fae5",
+  warning: "#d97706",
+  warningSoft: "#fef3c7",
+  danger: "#dc2626",
+  dangerSoft: "#fee2e2",
+  dangerDark: "#991B1B",
+  dangerBorder: "#FCA5A5",
+  info: "#0284c7",
+  infoSoft: "#e0f2fe",
+  girlBg: "#fce7f3",
+  girlText: "#9d174d",
+  boyBg: "#dbeafe",
+  boyText: "#1e40af"
+};

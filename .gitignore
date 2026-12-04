@@ -1,0 +1,17 @@
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Expo
+.expo/
+
+# Build files
+dist/
+build/
+
+# Uploads
+server/uploads/

@@ -17,9 +17,10 @@ router.get("/students/export", async (req, res, next) => {
   }
 });
 
-router.get("/students/export-excel", async (_req, res, next) => {
+router.get("/students/export-excel", async (req, res, next) => {
   try {
-    await streamConfirmedAndRejectedExcel(res);
+    const clientOrigin = req.query.clientOrigin || req.get("origin");
+    await streamConfirmedAndRejectedExcel(res, { clientOrigin });
   } catch (error) {
     next(error);
   }

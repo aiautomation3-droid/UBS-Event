@@ -1,0 +1,67 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "../../auth/context/AuthContext.jsx";
+import {
+  applySchoolSpelling,
+  createAdminSchool,
+  createSchoolTeacher,
+  getAdminCategories,
+  getAdminOverview,
+  listAdminSchools
+} from "../api/adminApi.js";
+
+export function useAdminOverview() {
+  const { user, isAuthenticated } = useAuth();
+  return useQuery({
+    queryKey: ["admin", "overview"],
+    queryFn: getAdminOverview,
+    enabled: isAuthenticated && user?.role === "admin"
+  });
+}
+
+export function useAdminCategories() {
+  const { user, isAuthenticated } = useAuth();
+  return useQuery({
+    queryKey: ["admin", "categories"],
+    queryFn: getAdminCategories,
+    enabled: isAuthenticated && user?.role === "admin"
+  });
+}
+
+export function useAdminSchools(filters = {}) {
+  const queryClient = useQueryClient();
+  const { user, isAuthenticated } = useAuth();
+
+  const schoolsQuery = useQuery({
+    queryKey: ["admin", "schools", filters],
+    queryFn: () => listAdminSchools(filters),
+    enabled: isAuthenticated && user?.role === "admin",
+    placeholderData: (prev) => prev
+  });
+
+  function syncSchools() {
+    queryClient.invalidateQueries({ queryKey: ["admin", "schools"] });
+    queryClient.invalidateQueries({ queryKey: ["admin", "overview"] });
+  }
+
+  const createSchoolMutation = useMutation({
+    mutationFn: createAdminSchool,
+    onSuccess: syncSchools
+  });
+
+  const createTeacherMutation = useMutation({
+    mutationFn: ({ schoolId, payload }) => createSchoolTeacher(schoolId, payload),
+    onSuccess: syncSchools
+  });
+
+  const applySpellingMutation = useMutation({
+    mutationFn: ({ schoolId, name }) => applySchoolSpelling(schoolId, name),
+    onSuccess: syncSchools
+  });
+
+  return {
+    schoolsQuery,
+    createSchoolMutation,
+    createTeacherMutation,
+    applySpellingMutation
+  };
+}

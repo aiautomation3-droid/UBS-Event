@@ -68,13 +68,15 @@ router.post("/:uid/documents", documentUpload.single("file"), async (req, res, n
     );
     const docType = req.body?.docType || req.query?.docType;
     const detectedYobInput = req.body?.detectedYob;
+    const candidateName = req.body?.candidateName;
     const data = await studentService.uploadStudentDocument({
       schoolId,
       userId: req.user.id,
       uid: req.params.uid,
       docType,
       file: req.file,
-      detectedYobInput
+      detectedYobInput,
+      candidateName
     });
     res.status(200).json({ success: true, data });
   } catch (error) {
