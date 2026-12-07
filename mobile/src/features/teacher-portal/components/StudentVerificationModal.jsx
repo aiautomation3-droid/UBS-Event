@@ -114,10 +114,8 @@ function StudentVerificationContent({
   );
 
   const projectedBib = useMemo(() => {
+    if (student?.studentId) return student.studentId;
     if (!categoryInfo.valid) return "OUT-OF-AGE";
-    if (student && gender === student.gender && parsedYob === Number(student.yob)) {
-      return student.studentId;
-    }
     return `${generateStudentId(gender, parsedYob, 1, EVENT_YEAR).slice(0, 3)}**`;
   }, [categoryInfo.valid, student, gender, parsedYob]);
 

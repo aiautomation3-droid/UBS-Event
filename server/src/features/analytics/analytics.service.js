@@ -11,12 +11,22 @@ export async function getAdminOverview() {
     totalSchools,
     flaggedSchools,
     statusAgg,
+    changedCount,
     unresolvedMajorNameChanges,
     totalNameEdits
   ] = await Promise.all([
     School.countDocuments(),
     School.countDocuments({ spellingStatus: "flagged" }),
     Student.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
+    Student.countDocuments({
+      $expr: {
+        $or: [
+          { $ne: ["$name", "$originalName"] },
+          { $ne: ["$yob", "$originalYob"] },
+          { $ne: ["$studentId", "$originalStudentId"] }
+        ]
+      }
+    }),
     Student.countDocuments({ nameChangeSeverity: "major", nameChangeResolved: false }),
     Student.countDocuments({ nameChangeSeverity: { $in: ["minor", "major"] } })
   ]);
@@ -26,7 +36,8 @@ export async function getAdminOverview() {
     confirmed: 0,
     pending: 0,
     absent: 0,
-    rejected: 0
+    rejected: 0,
+    changed: changedCount || 0
   };
 
   for (const row of statusAgg) {

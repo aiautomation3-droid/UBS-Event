@@ -132,11 +132,18 @@ export async function verifySchoolSpelling({ schoolId, userId }) {
   }
 
   const stats = await getSchoolStats(schoolId);
-  return { school, stats };
+  return {
+    school: {
+      ...school,
+      id: String(school._id),
+      studentCount: stats.total
+    },
+    stats
+  };
 }
 
 /**
- * Flags a school spelling correction request for Admin review.
+ * Flags a school spelling correction request and updates the displayed school name (preserving originalName).
  */
 export async function flagSchoolSpelling({ schoolId, userId, correctedName, spellingNote }) {
   const trimmedName = String(correctedName || "").trim();
@@ -149,6 +156,7 @@ export async function flagSchoolSpelling({ schoolId, userId, correctedName, spel
   const school = await School.findByIdAndUpdate(
     schoolId,
     {
+      name: trimmedName,
       spellingStatus: "flagged",
       correctedName: trimmedName,
       spellingNote: trimmedNote,
@@ -163,7 +171,14 @@ export async function flagSchoolSpelling({ schoolId, userId, correctedName, spel
   }
 
   const stats = await getSchoolStats(schoolId);
-  return { school, stats };
+  return {
+    school: {
+      ...school,
+      id: String(school._id),
+      studentCount: stats.total
+    },
+    stats
+  };
 }
 
 /**

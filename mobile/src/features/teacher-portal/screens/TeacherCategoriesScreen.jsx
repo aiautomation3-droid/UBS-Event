@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -22,6 +23,7 @@ function formatShortCode(gender, ageKey) {
 
 export default function TeacherCategoriesScreen({ route, navigation }) {
   const { schoolId, school: initialSchool } = route.params || {};
+  const [thankYouVisible, setThankYouVisible] = useState(false);
 
   const { schoolQuery } = useTeacherSchool(schoolId);
   const { studentsQuery } = useTeacherStudents({
@@ -32,6 +34,25 @@ export default function TeacherCategoriesScreen({ route, navigation }) {
   });
 
   const school = schoolQuery.data?.school || initialSchool;
+
+  const schoolProgress = useMemo(() => {
+    const students = studentsQuery.data?.students || [];
+    let confirmed = 0;
+    let pending = 0;
+    let rejected = 0;
+    for (const s of students) {
+      if (s.status === "confirmed") confirmed += 1;
+      else if (s.status === "pending") pending += 1;
+      else if (s.status === "rejected") rejected += 1;
+    }
+    return {
+      total: students.length,
+      confirmed,
+      pending,
+      rejected,
+      allDone: !studentsQuery.isLoading && students.length > 0 && pending === 0
+    };
+  }, [studentsQuery.data, studentsQuery.isLoading]);
 
   // Compute live per-category counts for the selected school, keeping only non-empty categories
   const activeCategoryRows = useMemo(() => {
@@ -129,7 +150,85 @@ export default function TeacherCategoriesScreen({ route, navigation }) {
             ))}
           </View>
         )}
+
+        {!studentsQuery.isLoading && schoolProgress.total > 0 ? (
+          <View style={styles.submitSection}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.submitBtn,
+                !schoolProgress.allDone && styles.submitBtnDisabled,
+                pressed && schoolProgress.allDone && styles.submitBtnPressed
+              ]}
+              onPress={() => setThankYouVisible(true)}
+              disabled={!schoolProgress.allDone}
+            >
+              <Ionicons
+                name={schoolProgress.allDone ? "checkmark-done-circle" : "lock-closed-outline"}
+                size={19}
+                color="#ffffff"
+              />
+              <Text style={styles.submitBtnText}>Submit Application</Text>
+            </Pressable>
+            {!schoolProgress.allDone ? (
+              <Text style={styles.submitHint}>
+                Complete verification for all remaining {schoolProgress.pending} pending athlete
+                {schoolProgress.pending === 1 ? "" : "s"} to submit.
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
       </ScrollView>
+
+      <Modal
+        visible={thankYouVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setThankYouVisible(false)}
+      >
+        <View style={styles.thankBackdrop}>
+          <View style={styles.thankCard}>
+            <View style={styles.thankIconCircle}>
+              <Ionicons name="checkmark-circle" size={44} color="#059669" />
+            </View>
+            <Text style={styles.thankTitle}>Thank You!</Text>
+            <Text style={styles.thankSubtitle}>
+              Your application for {school?.name || "your school"} has been submitted successfully.
+            </Text>
+
+            <View style={styles.thankSummaryBox}>
+              <View style={styles.thankStatItem}>
+                <Text style={styles.thankStatVal}>{schoolProgress.total}</Text>
+                <Text style={styles.thankStatLabel}>Total</Text>
+              </View>
+              <View style={styles.thankStatDivider} />
+              <View style={styles.thankStatItem}>
+                <Text style={[styles.thankStatVal, { color: COLORS.success }]}>
+                  {schoolProgress.confirmed}
+                </Text>
+                <Text style={styles.thankStatLabel}>Confirmed</Text>
+              </View>
+              {schoolProgress.rejected > 0 ? (
+                <>
+                  <View style={styles.thankStatDivider} />
+                  <View style={styles.thankStatItem}>
+                    <Text style={[styles.thankStatVal, { color: COLORS.danger }]}>
+                      {schoolProgress.rejected}
+                    </Text>
+                    <Text style={styles.thankStatLabel}>Rejected</Text>
+                  </View>
+                </>
+              ) : null}
+            </View>
+
+            <Pressable
+              style={styles.thankDoneBtn}
+              onPress={() => setThankYouVisible(false)}
+            >
+              <Text style={styles.thankDoneText}>Done</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -278,5 +377,120 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: FONTS.regular,
     color: COLORS.textMuted
+  },
+  submitSection: {
+    marginTop: 8,
+    gap: 6
+  },
+  submitBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#059669",
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 16
+  },
+  submitBtnDisabled: {
+    backgroundColor: "#94a3b8",
+    opacity: 0.75
+  },
+  submitBtnPressed: {
+    opacity: 0.9
+  },
+  submitBtnText: {
+    fontSize: 15,
+    fontFamily: FONTS.extrabold,
+    color: "#ffffff"
+  },
+  submitHint: {
+    fontSize: 12,
+    fontFamily: FONTS.medium,
+    color: COLORS.textSecondary,
+    textAlign: "center"
+  },
+  thankBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.62)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20
+  },
+  thankCard: {
+    width: "100%",
+    maxWidth: 360,
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 22,
+    alignItems: "center",
+    gap: 12
+  },
+  thankIconCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: "#dcfce7",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  thankTitle: {
+    fontSize: 21,
+    fontFamily: FONTS.extrabold,
+    color: COLORS.text
+  },
+  thankSubtitle: {
+    fontSize: 13.5,
+    fontFamily: FONTS.medium,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    lineHeight: 20
+  },
+  thankSummaryBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-around",
+    width: "100%",
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    marginTop: 4
+  },
+  thankStatItem: {
+    alignItems: "center",
+    gap: 2,
+    flex: 1
+  },
+  thankStatVal: {
+    fontSize: 18,
+    fontFamily: FONTS.extrabold,
+    color: COLORS.text
+  },
+  thankStatLabel: {
+    fontSize: 11,
+    fontFamily: FONTS.bold,
+    color: COLORS.textMuted
+  },
+  thankStatDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: COLORS.border
+  },
+  thankDoneBtn: {
+    width: "100%",
+    marginTop: 4,
+    backgroundColor: COLORS.primary,
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  thankDoneText: {
+    fontSize: 14.5,
+    fontFamily: FONTS.extrabold,
+    color: "#ffffff"
   }
 });

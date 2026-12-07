@@ -22,6 +22,7 @@ import {
   downloadConfirmedRejectedExcel,
   fetchAdminStudentDocument,
   listAdminDirectory,
+  listAllAdminFilteredStudents,
   listAllAdminSchoolStudents
 } from "../api/adminApi.js";
 import { useAdminOverview, useAdminSchools } from "../hooks/useAdminOverview.js";
@@ -48,12 +49,12 @@ function hasStudentChanges(item) {
 
 export default function AdminDirectoryScreen() {
   const { showToast } = useToast();
-  const [isExporting, setIsExporting] = useState(false);
+  const [exportingKey, setExportingKey] = useState(null);
   const [selectedSchool, setSelectedSchool] = useState(null);
+  const [kpiFilter, setKpiFilter] = useState("all");
   const [searchText, setSearchText] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [schoolSearchText, setSchoolSearchText] = useState("");
-  const [schoolStudentFilter, setSchoolStudentFilter] = useState("all");
   const [loadingDocKey, setLoadingDocKey] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null);
 
@@ -136,10 +137,30 @@ export default function AdminDirectoryScreen() {
     enabled: Boolean(selectedSchool?.id)
   });
 
-  const overview = overviewQuery.data || {
-    totalStudents: 0,
-    confirmed: 0,
-    rejected: 0
+  const kpiFilteredStudentsQuery = useQuery({
+    queryKey: ["admin", "kpi-students", kpiFilter],
+    queryFn: () =>
+      listAllAdminFilteredStudents({
+        status: kpiFilter === "changed" ? "all" : kpiFilter,
+        changedOnly: kpiFilter === "changed"
+      }),
+    enabled: !selectedSchool && kpiFilter !== "all"
+  });
+
+  const changedFallback = useMemo(
+    () =>
+      (schoolsQuery.data || []).reduce(
+        (acc, sc) => acc + (sc?.stats?.changed || 0),
+        0
+      ),
+    [schoolsQuery.data]
+  );
+
+  const overview = {
+    totalStudents: overviewQuery.data?.totalStudents || 0,
+    confirmed: overviewQuery.data?.confirmed || 0,
+    rejected: overviewQuery.data?.rejected || 0,
+    changed: overviewQuery.data?.changed ?? changedFallback
   };
 
   const trimmedSchoolFilter = searchText.trim().toLowerCase();
@@ -167,15 +188,34 @@ export default function AdminDirectoryScreen() {
   const sortedSchoolStudents = useMemo(() => {
     const q = schoolSearchText.trim().toLowerCase();
     return allSchoolStudents.filter((st) => {
-      if (schoolStudentFilter === "changed" && !hasStudentChanges(st)) {
-        return false;
-      }
+      if (kpiFilter === "confirmed" && st.status !== "confirmed") return false;
+      if (kpiFilter === "rejected" && st.status !== "rejected") return false;
+      if (kpiFilter === "changed" && !hasStudentChanges(st)) return false;
       if (!q) return true;
       return [st?.name, st?.originalName, st?.studentId, st?.originalStudentId, st?.uid, String(st?.yob || "")]
         .filter(Boolean)
         .some((val) => String(val).toLowerCase().includes(q));
     });
-  }, [allSchoolStudents, schoolSearchText, schoolStudentFilter]);
+  }, [allSchoolStudents, schoolSearchText, kpiFilter]);
+
+  const sortedKpiStudents = useMemo(() => {
+    const list = [...(kpiFilteredStudentsQuery.data || [])].sort(sortByNameAsc);
+    if (!trimmedSchoolFilter) return list;
+    return list.filter((st) =>
+      [
+        st?.name,
+        st?.originalName,
+        st?.studentId,
+        st?.originalStudentId,
+        st?.uid,
+        st?.school?.name,
+        st?.school?.code,
+        String(st?.yob || "")
+      ]
+        .filter(Boolean)
+        .some((val) => String(val).toLowerCase().includes(trimmedSchoolFilter))
+    );
+  }, [kpiFilteredStudentsQuery.data, trimmedSchoolFilter]);
 
   const globalSearchResults = useMemo(
     () => [...(globalStudentSearchQuery.data?.students || [])].sort(sortByNameAsc),
@@ -184,19 +224,34 @@ export default function AdminDirectoryScreen() {
 
   const refreshing = selectedSchool
     ? schoolStudentsQuery.isFetching && !schoolStudentsQuery.isLoading
-    : (overviewQuery.isFetching || schoolsQuery.isFetching) &&
-      !overviewQuery.isLoading &&
-      !schoolsQuery.isLoading;
+    : kpiFilter !== "all"
+      ? kpiFilteredStudentsQuery.isFetching && !kpiFilteredStudentsQuery.isLoading
+      : (overviewQuery.isFetching || schoolsQuery.isFetching) &&
+        !overviewQuery.isLoading &&
+        !schoolsQuery.isLoading;
 
-  async function handleExportExcel() {
+  const isExporting = Boolean(exportingKey);
+  const activeExportLabel =
+    kpiFilter === "confirmed"
+      ? "Export Confirmed"
+      : kpiFilter === "rejected"
+        ? "Export Rejected"
+        : kpiFilter === "changed"
+          ? "Export Changed"
+          : "Export Excel";
+
+  async function handleExportExcel(exportFilter = kpiFilter, exportSchool = selectedSchool, triggerKey = "main") {
     if (Platform.OS !== "web") {
       showToast("Excel export download is supported in mobile web browser.", "info");
       return;
     }
 
-    setIsExporting(true);
+    setExportingKey(triggerKey);
     try {
-      const { blob, fileName } = await downloadConfirmedRejectedExcel();
+      const { blob, fileName } = await downloadConfirmedRejectedExcel({
+        filter: exportFilter,
+        schoolId: exportSchool?.id || null
+      });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -205,7 +260,7 @@ export default function AdminDirectoryScreen() {
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-      showToast("Export downloaded (Confirmed, Changed & Rejected).", "success");
+      showToast(`Downloaded ${fileName}`, "success");
     } catch (err) {
       const msg =
         err?.response?.data?.error?.message ||
@@ -213,7 +268,7 @@ export default function AdminDirectoryScreen() {
         "Could not download Excel file";
       showToast(msg, "error");
     } finally {
-      setIsExporting(false);
+      setExportingKey(null);
     }
   }
 
@@ -254,8 +309,12 @@ export default function AdminDirectoryScreen() {
 
   function handleSelectSchool(school) {
     setSchoolSearchText("");
-    setSchoolStudentFilter("all");
+    setKpiFilter("all");
     setSelectedSchool(school);
+  }
+
+  function handleToggleKpiFilter(nextKey) {
+    setKpiFilter((prev) => (nextKey === "all" || prev === nextKey ? "all" : nextKey));
   }
 
   return (
@@ -271,29 +330,63 @@ export default function AdminDirectoryScreen() {
               schoolsQuery.refetch();
               if (selectedSchool) {
                 schoolStudentsQuery.refetch();
+              } else if (kpiFilter !== "all") {
+                kpiFilteredStudentsQuery.refetch();
               }
             }}
             tintColor={COLORS.primary}
           />
         }
       >
-        <View style={styles.kpiRow}>
-          <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel} numberOfLines={1}>
-              Total Athletes
-            </Text>
-            <Text style={[styles.kpiValue, { color: COLORS.text }]}>
-              {overview.totalStudents}
-            </Text>
+        <View style={styles.kpiGrid}>
+          <View style={styles.kpiRow}>
+            <KpiStatCard
+              label="Total Athletes"
+              value={overview.totalStudents}
+              valueColor={COLORS.text}
+              active={kpiFilter === "all"}
+              activeStyle={styles.kpiCardActiveTotal}
+              exporting={exportingKey === "card-all"}
+              disabled={isExporting}
+              onPress={() => handleToggleKpiFilter("all")}
+              onExport={() => handleExportExcel("all", selectedSchool, "card-all")}
+            />
+            <KpiStatCard
+              label="Confirmed"
+              value={overview.confirmed}
+              valueColor={COLORS.success}
+              active={kpiFilter === "confirmed"}
+              activeStyle={styles.kpiCardActiveConfirmed}
+              exporting={exportingKey === "card-confirmed"}
+              disabled={isExporting}
+              onPress={() => handleToggleKpiFilter("confirmed")}
+              onExport={() => handleExportExcel("confirmed", selectedSchool, "card-confirmed")}
+            />
           </View>
 
-          <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel} numberOfLines={1}>
-              Confirmed
-            </Text>
-            <Text style={[styles.kpiValue, { color: COLORS.success }]}>
-              {overview.confirmed}
-            </Text>
+          <View style={styles.kpiRow}>
+            <KpiStatCard
+              label="Rejected"
+              value={overview.rejected}
+              valueColor={COLORS.danger}
+              active={kpiFilter === "rejected"}
+              activeStyle={styles.kpiCardActiveRejected}
+              exporting={exportingKey === "card-rejected"}
+              disabled={isExporting}
+              onPress={() => handleToggleKpiFilter("rejected")}
+              onExport={() => handleExportExcel("rejected", selectedSchool, "card-rejected")}
+            />
+            <KpiStatCard
+              label="Changed"
+              value={overview.changed}
+              valueColor="#b45309"
+              active={kpiFilter === "changed"}
+              activeStyle={styles.kpiCardActiveChanged}
+              exporting={exportingKey === "card-changed"}
+              disabled={isExporting}
+              onPress={() => handleToggleKpiFilter("changed")}
+              onExport={() => handleExportExcel("changed", selectedSchool, "card-changed")}
+            />
           </View>
         </View>
 
@@ -315,7 +408,7 @@ export default function AdminDirectoryScreen() {
                   pressed && styles.exportBtnPressed,
                   isExporting && styles.exportBtnDisabled
                 ]}
-                onPress={handleExportExcel}
+                onPress={() => handleExportExcel(kpiFilter, selectedSchool, "main")}
                 disabled={isExporting}
               >
                 {isExporting ? (
@@ -324,7 +417,7 @@ export default function AdminDirectoryScreen() {
                   <Ionicons name="download-outline" size={15} color={COLORS.surface} />
                 )}
                 <Text style={styles.exportBtnText}>
-                  {isExporting ? "Exporting..." : "Export Excel"}
+                  {isExporting ? "Exporting..." : activeExportLabel}
                 </Text>
               </Pressable>
             </View>
@@ -368,14 +461,14 @@ export default function AdminDirectoryScreen() {
                 <Pressable
                   style={[
                     styles.filterPill,
-                    schoolStudentFilter === "all" && styles.filterPillActive
+                    kpiFilter === "all" && styles.filterPillActive
                   ]}
-                  onPress={() => setSchoolStudentFilter("all")}
+                  onPress={() => setKpiFilter("all")}
                 >
                   <Text
                     style={[
                       styles.filterPillText,
-                      schoolStudentFilter === "all" && styles.filterPillTextActive
+                      kpiFilter === "all" && styles.filterPillTextActive
                     ]}
                   >
                     All ({allSchoolStudents.length})
@@ -384,14 +477,14 @@ export default function AdminDirectoryScreen() {
                 <Pressable
                   style={[
                     styles.filterPill,
-                    schoolStudentFilter === "changed" && styles.filterPillActive
+                    kpiFilter === "changed" && styles.filterPillActive
                   ]}
-                  onPress={() => setSchoolStudentFilter("changed")}
+                  onPress={() => setKpiFilter("changed")}
                 >
                   <Text
                     style={[
                       styles.filterPillText,
-                      schoolStudentFilter === "changed" && styles.filterPillTextActive
+                      kpiFilter === "changed" && styles.filterPillTextActive
                     ]}
                   >
                     Changed ({changedInSchoolCount})
@@ -411,7 +504,9 @@ export default function AdminDirectoryScreen() {
                 <Text style={styles.emptyText}>
                   {schoolSearchText.trim()
                     ? `No students match “${schoolSearchText.trim()}”.`
-                    : "No students registered in this school."}
+                    : kpiFilter !== "all"
+                      ? `No ${kpiFilter} students in this school.`
+                      : "No students registered in this school."}
                 </Text>
               </View>
             ) : (
@@ -421,6 +516,97 @@ export default function AdminDirectoryScreen() {
                     key={item.uid}
                     item={item}
                     index={idx + 1}
+                    loadingDocKey={loadingDocKey}
+                    onViewDoc={handleViewDocument}
+                  />
+                ))}
+              </View>
+            )}
+          </View>
+        ) : kpiFilter !== "all" ? (
+          <View style={styles.sectionBlock}>
+            <View style={styles.schoolNavHeader}>
+              <Pressable
+                style={styles.backBtn}
+                onPress={() => setKpiFilter("all")}
+                accessibilityLabel="Back to Schools"
+              >
+                <Ionicons name="arrow-back" size={16} color={COLORS.primary} />
+                <Text style={styles.backBtnText}>All Schools</Text>
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportBtn,
+                  pressed && styles.exportBtnPressed,
+                  isExporting && styles.exportBtnDisabled
+                ]}
+                onPress={() => handleExportExcel(kpiFilter, selectedSchool, "main")}
+                disabled={isExporting}
+              >
+                {isExporting ? (
+                  <ActivityIndicator size="small" color={COLORS.surface} />
+                ) : (
+                  <Ionicons name="download-outline" size={15} color={COLORS.surface} />
+                )}
+                <Text style={styles.exportBtnText}>
+                  {isExporting ? "Exporting..." : activeExportLabel}
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.searchBox}>
+              <Ionicons name="search" size={16} color={COLORS.textMuted} />
+              <TextInput
+                style={styles.searchInput}
+                value={searchText}
+                onChangeText={setSearchText}
+                placeholder={`Search ${kpiFilter} student name, Bib no. or school...`}
+                placeholderTextColor={COLORS.textMuted}
+                autoCorrect={false}
+              />
+              {searchText.length > 0 ? (
+                <Pressable
+                  style={styles.clearSearchBtn}
+                  onPress={() => setSearchText("")}
+                  accessibilityLabel="Clear search"
+                >
+                  <Ionicons name="close-circle" size={18} color={COLORS.textMuted} />
+                </Pressable>
+              ) : null}
+            </View>
+
+            <Text style={styles.sectionTitle}>
+              {kpiFilter === "confirmed"
+                ? "Confirmed"
+                : kpiFilter === "rejected"
+                  ? "Rejected"
+                  : "Changed"}{" "}
+              Athletes ({kpiFilteredStudentsQuery.isLoading ? "..." : sortedKpiStudents.length}) • A–Z
+            </Text>
+
+            {kpiFilteredStudentsQuery.isLoading ? (
+              <View style={styles.emptyBox}>
+                <ActivityIndicator color={COLORS.primary} />
+                <Text style={styles.emptyText}>Loading {kpiFilter} athletes...</Text>
+              </View>
+            ) : sortedKpiStudents.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <Ionicons name="people-outline" size={24} color={COLORS.textMuted} />
+                <Text style={styles.emptyText}>
+                  {trimmedSchoolFilter
+                    ? `No ${kpiFilter} athletes match “${searchText.trim()}”.`
+                    : `No ${kpiFilter} athletes found.`}
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.listGap}>
+                {sortedKpiStudents.map((item, idx) => (
+                  <AdminStudentDetailCard
+                    key={item.uid}
+                    item={item}
+                    index={idx + 1}
+                    showSchool
                     loadingDocKey={loadingDocKey}
                     onViewDoc={handleViewDocument}
                   />
@@ -462,7 +648,7 @@ export default function AdminDirectoryScreen() {
                     pressed && styles.exportBtnPressed,
                     isExporting && styles.exportBtnDisabled
                   ]}
-                  onPress={handleExportExcel}
+                  onPress={() => handleExportExcel(kpiFilter, selectedSchool, "main")}
                   disabled={isExporting}
                 >
                   {isExporting ? (
@@ -471,7 +657,7 @@ export default function AdminDirectoryScreen() {
                     <Ionicons name="download-outline" size={15} color={COLORS.surface} />
                   )}
                   <Text style={styles.exportBtnText}>
-                    {isExporting ? "Exporting..." : "Export Excel"}
+                    {isExporting ? "Exporting..." : activeExportLabel}
                   </Text>
                 </Pressable>
               </View>
@@ -648,6 +834,47 @@ export default function AdminDirectoryScreen() {
   );
 }
 
+function KpiStatCard({
+  label,
+  value,
+  valueColor,
+  active,
+  activeStyle,
+  exporting,
+  disabled,
+  onPress,
+  onExport
+}) {
+  return (
+    <Pressable style={[styles.kpiCard, active && activeStyle]} onPress={onPress}>
+      <View style={styles.kpiCardHeader}>
+        <Text style={styles.kpiLabel} numberOfLines={1}>
+          {label}
+        </Text>
+        <Pressable
+          style={({ pressed }) => [
+            styles.kpiDownloadBtn,
+            pressed && { opacity: 0.75 }
+          ]}
+          onPress={(e) => {
+            e?.stopPropagation?.();
+            onExport();
+          }}
+          disabled={disabled}
+          accessibilityLabel={`Download ${label} Excel`}
+        >
+          {exporting ? (
+            <ActivityIndicator size="small" color={COLORS.primary} />
+          ) : (
+            <Ionicons name="download-outline" size={13} color={COLORS.primary} />
+          )}
+        </Pressable>
+      </View>
+      <Text style={[styles.kpiValue, { color: valueColor }]}>{value}</Text>
+    </Pressable>
+  );
+}
+
 function AdminStudentDetailCard({
   item,
   index,
@@ -800,6 +1027,9 @@ function AdminStudentDetailCard({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.bg },
   listContent: { padding: 14, paddingBottom: 32, gap: 16 },
+  kpiGrid: {
+    gap: 8
+  },
   kpiRow: {
     flexDirection: "row",
     gap: 8
@@ -810,8 +1040,42 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     borderColor: COLORS.border,
-    paddingVertical: 12,
+    paddingVertical: 11,
     paddingHorizontal: 10
+  },
+  kpiCardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6
+  },
+  kpiDownloadBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    backgroundColor: COLORS.primarySoft,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  kpiCardActiveTotal: {
+    borderColor: COLORS.primary,
+    borderWidth: 1.5,
+    backgroundColor: COLORS.primarySoft
+  },
+  kpiCardActiveConfirmed: {
+    borderColor: COLORS.success,
+    borderWidth: 1.5,
+    backgroundColor: "#f0fdf4"
+  },
+  kpiCardActiveRejected: {
+    borderColor: COLORS.danger,
+    borderWidth: 1.5,
+    backgroundColor: "#fef2f2"
+  },
+  kpiCardActiveChanged: {
+    borderColor: "#d97706",
+    borderWidth: 1.5,
+    backgroundColor: "#fff7ed"
   },
   kpiLabel: {
     fontSize: 10.5,

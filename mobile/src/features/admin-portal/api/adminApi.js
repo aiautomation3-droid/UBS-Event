@@ -44,7 +44,8 @@ export async function listAdminDirectory({
   schoolId = "all",
   status = "all",
   categoryId = "all",
-  search = ""
+  search = "",
+  changedOnly = false
 } = {}) {
   const res = await axiosClient.get("/admin/students", {
     params: {
@@ -53,10 +54,41 @@ export async function listAdminDirectory({
       schoolId,
       status,
       categoryId,
-      ...(search ? { search } : {})
+      ...(search ? { search } : {}),
+      ...(changedOnly ? { changedOnly: "true" } : {})
     }
   });
   return res.data.data;
+}
+
+export async function listAllAdminFilteredStudents({
+  schoolId = "all",
+  status = "all",
+  changedOnly = false,
+  search = ""
+} = {}) {
+  const allStudents = [];
+  let page = 1;
+  let totalPages = 1;
+
+  do {
+    const data = await listAdminDirectory({
+      page,
+      limit: 100,
+      schoolId,
+      status,
+      categoryId: "all",
+      search,
+      changedOnly
+    });
+    if (Array.isArray(data?.students)) {
+      allStudents.push(...data.students);
+    }
+    totalPages = data?.pagination?.totalPages || 1;
+    page += 1;
+  } while (page <= totalPages);
+
+  return allStudents;
 }
 
 export async function createAdminStudent(payload) {
@@ -101,16 +133,27 @@ function splitCsvLines(text) {
     .filter((line) => line.trim() !== "");
 }
 
-export async function downloadConfirmedRejectedExcel() {
+function parseExportFileName(headers, fallbackName) {
+  const disposition = headers?.["content-disposition"] || "";
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  return match?.[1] || fallbackName;
+}
+
+export async function downloadConfirmedRejectedExcel({ filter = "all", schoolId = null } = {}) {
   try {
     const clientOrigin =
       typeof window !== "undefined" && window.location?.origin
         ? window.location.origin
         : undefined;
     const res = await axiosClient.get("/admin/students/export-excel", {
-      params: clientOrigin ? { clientOrigin } : {},
+      params: {
+        ...(clientOrigin ? { clientOrigin } : {}),
+        ...(filter ? { filter } : {}),
+        ...(schoolId ? { schoolId } : {})
+      },
       responseType: "blob"
     });
+    const fallbackName = `athletes_${filter || "all"}.xlsx`;
     return {
       blob:
         res.data instanceof Blob
@@ -118,7 +161,7 @@ export async function downloadConfirmedRejectedExcel() {
           : new Blob([res.data], {
               type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             }),
-      fileName: "athletes_confirmed_rejected.xlsx"
+      fileName: parseExportFileName(res.headers, fallbackName)
     };
   } catch (err) {
     if (err?.response?.status !== 404) {
@@ -152,28 +195,8 @@ export async function downloadConfirmedRejectedExcel() {
   }
 }
 
-export async function listAllAdminSchoolStudents(schoolId) {
-  const allStudents = [];
-  let page = 1;
-  let totalPages = 1;
-
-  do {
-    const data = await listAdminDirectory({
-      page,
-      limit: 100,
-      schoolId,
-      status: "all",
-      categoryId: "all",
-      search: ""
-    });
-    if (Array.isArray(data?.students)) {
-      allStudents.push(...data.students);
-    }
-    totalPages = data?.pagination?.totalPages || 1;
-    page += 1;
-  } while (page <= totalPages);
-
-  return allStudents;
+export function listAllAdminSchoolStudents(schoolId) {
+  return listAllAdminFilteredStudents({ schoolId });
 }
 
 export function fetchAdminStudentDocument(uid, docType) {

@@ -48,7 +48,7 @@ export function SchoolSpellingCard({
   showClose = true
 }) {
   const { showToast } = useToast();
-  const [editMode, setEditMode] = useState(school.spellingStatus === "flagged");
+  const [editMode, setEditMode] = useState(false);
   const [correctedName, setCorrectedName] = useState(
     school.correctedName || school.name || ""
   );
@@ -82,6 +82,7 @@ export function SchoolSpellingCard({
       const data = await flagMutation.mutateAsync({
         correctedName: trimmed
       });
+      setEditMode(false);
       showToast("School spelling correction saved & sent to Admin.", "warning");
       onVerified?.(
         data?.school || {

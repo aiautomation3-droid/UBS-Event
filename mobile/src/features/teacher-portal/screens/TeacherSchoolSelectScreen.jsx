@@ -70,6 +70,10 @@ export default function TeacherSchoolSelectScreen({ navigation }) {
   const avatarInitials = firstName === "Teacher" ? "T" : getInitials(user?.name);
   const isSchoolLocked = Boolean(user?.school);
   const lockedSchool = isSchoolLocked ? (schoolsQuery.data?.[0] || null) : null;
+  const resolvedActiveSchool = useMemo(() => {
+    if (!activeSchool) return null;
+    return (schoolsQuery.data || []).find((s) => s.id === activeSchool.id) || activeSchool;
+  }, [activeSchool, schoolsQuery.data]);
 
   function handleSelectSchool(school) {
     setActiveSchool(school);
@@ -77,6 +81,7 @@ export default function TeacherSchoolSelectScreen({ navigation }) {
   }
 
   function handleSpellingVerified(verifiedSchool) {
+    setActiveSchool(verifiedSchool);
     setSpellingModalOpen(false);
     navigation.navigate("TeacherCategories", {
       schoolId: verifiedSchool.id,
@@ -200,7 +205,7 @@ export default function TeacherSchoolSelectScreen({ navigation }) {
 
       <SchoolSpellingModal
         visible={spellingModalOpen}
-        school={activeSchool}
+        school={resolvedActiveSchool}
         onClose={() => setSpellingModalOpen(false)}
         onVerified={handleSpellingVerified}
       />

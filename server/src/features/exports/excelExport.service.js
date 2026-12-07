@@ -1,8 +1,9 @@
 import ExcelJS from "exceljs";
+import mongoose from "mongoose";
 import { env } from "../../config/env.js";
 import { EVENT_YEAR } from "../../config/eventRules.js";
 import { getCategoryInfo } from "../../shared/utils/categoryHelper.js";
-import "../schools/school.model.js";
+import { School } from "../schools/school.model.js";
 import { Student } from "../students/student.model.js";
 
 function safeExcelText(value) {
@@ -49,15 +50,94 @@ function formatVerificationLabel(status) {
   return "Pending";
 }
 
-/**
- * Generates an Excel (.xlsx) workbook with Confirmed, Changed, and Rejected students
- * plus Admin-authenticated links to view Aadhaar & School ID documents safely.
- */
-export async function streamConfirmedAndRejectedExcel(res, { clientOrigin } = {}) {
-  const appBaseUrl = resolveAppBaseUrl(clientOrigin);
+const VALID_FILTERS = new Set(["all", "confirmed", "rejected", "changed"]);
 
-  const students = await Student.find({
-    $or: [
+function getSheetAndFileMeta(filter, schoolCode = "") {
+  const safeSchool = schoolCode
+    ? `${schoolCode.toLowerCase().replace(/[^a-z0-9_-]/g, "")}_`
+    : "";
+
+  if (filter === "confirmed") {
+    return {
+      sheetName: "Confirmed Athletes",
+      fileName: `athletes_${safeSchool}confirmed.xlsx`
+    };
+  }
+  if (filter === "rejected") {
+    return {
+      sheetName: "Rejected Athletes",
+      fileName: `athletes_${safeSchool}rejected.xlsx`
+    };
+  }
+  if (filter === "changed") {
+    return {
+      sheetName: "Changed Athletes",
+      fileName: `athletes_${safeSchool}changed.xlsx`
+    };
+  }
+  if (filter === "all") {
+    return {
+      sheetName: "All Athletes",
+      fileName: `athletes_${safeSchool}all.xlsx`
+    };
+  }
+  return {
+    sheetName: "Athletes Report",
+    fileName: `athletes_${safeSchool}confirmed_rejected.xlsx`
+  };
+}
+
+function getStatusColors(rowStatus) {
+  if (rowStatus === "Rejected") {
+    return { font: "FFB91C1C", fill: "FFFEE2E2" };
+  }
+  if (rowStatus === "Changed") {
+    return { font: "FFB45309", fill: "FFFEF3C7" };
+  }
+  if (rowStatus === "Confirmed") {
+    return { font: "FF047857", fill: "FFDCFCE7" };
+  }
+  if (rowStatus === "Not Coming") {
+    return { font: "FF92400E", fill: "FFFEF9C3" };
+  }
+  return { font: "FF475569", fill: "FFF1F5F9" };
+}
+
+/**
+ * Generates an Excel (.xlsx) workbook scoped by KPI card filter ('all', 'confirmed', 'rejected', 'changed')
+ * and optional schoolId, with Admin-authenticated document view links.
+ */
+export async function streamConfirmedAndRejectedExcel(
+  res,
+  { clientOrigin, filter: rawFilter = "", schoolId = "" } = {}
+) {
+  const appBaseUrl = resolveAppBaseUrl(clientOrigin);
+  const filterKey = String(rawFilter || "").trim().toLowerCase();
+  const normalizedFilter = VALID_FILTERS.has(filterKey) ? filterKey : "default";
+
+  const query = {};
+  let schoolCode = "";
+
+  if (schoolId && mongoose.Types.ObjectId.isValid(schoolId)) {
+    query.schoolId = schoolId;
+    const sc = await School.findById(schoolId).select("code").lean();
+    schoolCode = sc?.code || "";
+  }
+
+  if (normalizedFilter === "confirmed") {
+    query.status = "confirmed";
+  } else if (normalizedFilter === "rejected") {
+    query.status = "rejected";
+  } else if (normalizedFilter === "changed") {
+    query.$expr = {
+      $or: [
+        { $ne: ["$name", "$originalName"] },
+        { $ne: ["$yob", "$originalYob"] },
+        { $ne: ["$studentId", "$originalStudentId"] }
+      ]
+    };
+  } else if (normalizedFilter === "default") {
+    query.$or = [
       { status: { $in: ["confirmed", "rejected"] } },
       {
         $expr: {
@@ -68,8 +148,10 @@ export async function streamConfirmedAndRejectedExcel(res, { clientOrigin } = {}
           ]
         }
       }
-    ]
-  })
+    ];
+  }
+
+  const students = await Student.find(query)
     .populate("schoolId", "code name area")
     .lean();
 
@@ -77,8 +159,25 @@ export async function streamConfirmedAndRejectedExcel(res, { clientOrigin } = {}
     const changesSummary = buildChangesSummary(s);
     const isChanged = changesSummary.length > 0;
     const isRejected = s.status === "rejected";
-    const rowStatus = isRejected ? "Rejected" : isChanged ? "Changed" : "Confirmed";
-    const sortRank = rowStatus === "Confirmed" ? 0 : rowStatus === "Changed" ? 1 : 2;
+    const rowStatus = isRejected
+      ? "Rejected"
+      : isChanged
+        ? "Changed"
+        : s.status === "confirmed"
+          ? "Confirmed"
+          : s.status === "absent"
+            ? "Not Coming"
+            : "Pending";
+    const sortRank =
+      rowStatus === "Confirmed"
+        ? 0
+        : rowStatus === "Changed"
+          ? 1
+          : rowStatus === "Pending"
+            ? 2
+            : rowStatus === "Not Coming"
+              ? 3
+              : 4;
     return {
       student: s,
       changesSummary,
@@ -94,11 +193,13 @@ export async function streamConfirmedAndRejectedExcel(res, { clientOrigin } = {}
     });
   });
 
+  const { sheetName, fileName } = getSheetAndFileMeta(normalizedFilter, schoolCode);
+
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Athletics Kids Cup Event Portal";
   workbook.created = new Date();
 
-  const sheet = workbook.addWorksheet("Athletes Report", {
+  const sheet = workbook.addWorksheet(sheetName, {
     views: [{ state: "frozen", ySplit: 1 }]
   });
 
@@ -133,7 +234,6 @@ export async function streamConfirmedAndRejectedExcel(res, { clientOrigin } = {}
   decorated.forEach((entry, index) => {
     const { student: s, changesSummary, rowStatus } = entry;
     const isRejected = rowStatus === "Rejected";
-    const isChanged = rowStatus === "Changed";
     const cat = getCategoryInfo(s.gender, s.yob, EVENT_YEAR);
     const hasAadhaar = Boolean(s.aadhaarDoc?.storedPath);
     const hasIdCard = Boolean(s.idCardDoc?.storedPath);
@@ -156,19 +256,13 @@ export async function streamConfirmedAndRejectedExcel(res, { clientOrigin } = {}
       rejectReason: isRejected ? safeExcelText(s.rejectReason || "") : ""
     });
 
+    const colors = getStatusColors(rowStatus);
     const statusCell = row.getCell("status");
-    statusCell.font = {
-      bold: true,
-      color: {
-        argb: isRejected ? "FFB91C1C" : isChanged ? "FFB45309" : "FF047857"
-      }
-    };
+    statusCell.font = { bold: true, color: { argb: colors.font } };
     statusCell.fill = {
       type: "pattern",
       pattern: "solid",
-      fgColor: {
-        argb: isRejected ? "FFFEE2E2" : isChanged ? "FFFEF3C7" : "FFDCFCE7"
-      }
+      fgColor: { argb: colors.fill }
     };
 
     const aadhaarCell = row.getCell("aadhaarLink");
@@ -200,7 +294,7 @@ export async function streamConfirmedAndRejectedExcel(res, { clientOrigin } = {}
   );
   res.setHeader(
     "Content-Disposition",
-    'attachment; filename="athletes_confirmed_rejected.xlsx"'
+    `attachment; filename="${fileName}"`
   );
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   res.setHeader("X-Content-Type-Options", "nosniff");

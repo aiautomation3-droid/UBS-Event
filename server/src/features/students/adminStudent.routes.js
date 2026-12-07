@@ -76,14 +76,15 @@ router.get("/students/absent", async (_req, res, next) => {
 // Directory & creation
 router.get("/students", async (req, res, next) => {
   try {
-    const { page, limit, schoolId, status, categoryId, search } = req.query;
+    const { page, limit, schoolId, status, categoryId, search, changedOnly } = req.query;
     const data = await studentService.listAdminDirectory({
       page,
       limit,
       schoolId,
       status,
       categoryId,
-      search
+      search,
+      changedOnly: changedOnly === "true" || changedOnly === true
     });
     res.status(200).json({ success: true, data });
   } catch (error) {

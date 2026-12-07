@@ -341,13 +341,6 @@ export async function updateTeacherStudent({ schoolId, userId, uid, payload = {}
     student.absentNotes = "";
   }
 
-  if (gender !== student.gender || yob !== student.yob) {
-    const newAge = getAgeFromYob(yob, EVENT_YEAR);
-    const nextSeq = await IdCounter.getNextSeq(getCounterKey(gender, newAge, EVENT_YEAR));
-    student.seqNum = nextSeq;
-    student.studentId = generateStudentId(gender, yob, nextSeq, EVENT_YEAR);
-  }
-
   const nameDiff = classifyNameChange(student.originalName, trimmedName);
   const nameActuallyChanged = trimmedName !== student.name;
 
@@ -467,18 +460,12 @@ export async function uploadStudentDocument({
         detectedYob !== student.yob
       ) {
         const oldYob = student.yob;
-        const oldStudentId = student.studentId;
-        const newAge = getAgeFromYob(detectedYob, EVENT_YEAR);
-        const nextSeq = await IdCounter.getNextSeq(getCounterKey(student.gender, newAge, EVENT_YEAR));
-
         student.yob = detectedYob;
-        student.seqNum = nextSeq;
-        student.studentId = generateStudentId(student.gender, detectedYob, nextSeq, EVENT_YEAR);
 
         autoUpdated = {
           oldYob,
           newYob: detectedYob,
-          oldStudentId,
+          oldStudentId: student.studentId,
           newStudentId: student.studentId
         };
       }
@@ -584,7 +571,8 @@ export async function buildAdminStudentFilter({
   schoolId = "all",
   status = "all",
   categoryId = "all",
-  search = ""
+  search = "",
+  changedOnly = false
 } = {}) {
   const filter = {};
 
@@ -597,6 +585,16 @@ export async function buildAdminStudentFilter({
       throw ApiError.badRequest(`Invalid status filter: ${status}`);
     }
     filter.status = status;
+  }
+
+  if (changedOnly) {
+    filter.$expr = {
+      $or: [
+        { $ne: ["$name", "$originalName"] },
+        { $ne: ["$yob", "$originalYob"] },
+        { $ne: ["$studentId", "$originalStudentId"] }
+      ]
+    };
   }
 
   if (categoryId && categoryId !== "all") {
@@ -750,12 +748,13 @@ export async function listAdminDirectory({
   schoolId = "all",
   status = "all",
   categoryId = "all",
-  search = ""
+  search = "",
+  changedOnly = false
 } = {}) {
   const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
   const safeLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 25));
 
-  const filter = await buildAdminStudentFilter({ schoolId, status, categoryId, search });
+  const filter = await buildAdminStudentFilter({ schoolId, status, categoryId, search, changedOnly });
   const total = await Student.countDocuments(filter);
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
   const boundedPage = Math.min(safePage, totalPages);
