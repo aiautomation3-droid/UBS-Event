@@ -11,14 +11,41 @@ function arrayBufferToBase64(buffer) {
   return globalThis.btoa(binary);
 }
 
+function extractArrayBufferErrorMessage(err) {
+  const data = err?.response?.data;
+  if (!data || typeof data === "string" || typeof data.error === "object") {
+    return null;
+  }
+  try {
+    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data?.buffer || data);
+    const decoded =
+      typeof TextDecoder !== "undefined"
+        ? new TextDecoder("utf-8").decode(bytes)
+        : String.fromCharCode(...bytes);
+    const parsed = JSON.parse(decoded);
+    return parsed?.error?.message || parsed?.message || null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Fetches an authenticated, server-decrypted document into memory for preview.
  */
 export async function fetchProtectedDocumentPreview(url, params = {}) {
-  const res = await axiosClient.get(url, {
-    params,
-    responseType: "arraybuffer"
-  });
+  let res;
+  try {
+    res = await axiosClient.get(url, {
+      params,
+      responseType: "arraybuffer"
+    });
+  } catch (err) {
+    const parsedMessage = extractArrayBufferErrorMessage(err);
+    if (parsedMessage) {
+      err.response.data = { error: { message: parsedMessage } };
+    }
+    throw err;
+  }
 
   const mimeType =
     res.headers?.["content-type"]?.split(";")[0]?.trim() || "application/octet-stream";

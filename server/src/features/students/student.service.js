@@ -20,7 +20,9 @@ import {
 import { classifyNameChange } from "../../shared/utils/levenshtein.js";
 import { verifyDocumentAgainstStudent } from "../../shared/utils/documentVerifier.js";
 import {
+  deleteEncryptedDocument,
   detectRealFileType,
+  purgeAllEncryptedBlobs,
   readDecryptedDocument,
   sanitizeDocumentBuffer,
   saveEncryptedDocument
@@ -102,11 +104,35 @@ async function deleteStoredFileIfExists(storedPath) {
   if (!storedPath) return;
   const absPath = path.resolve(env.uploadDir, storedPath);
   if (!absPath.startsWith(path.resolve(env.uploadDir))) return;
-  await fs.unlink(absPath).catch((err) => {
-    if (err.code !== "ENOENT") {
-      console.warn("Could not delete old uploaded file:", err.message);
+  await deleteEncryptedDocument(absPath, storedPath);
+}
+
+async function readStudentDocumentResult(student, docType) {
+  const doc = docType === "aadhaar" ? student.aadhaarDoc : student.idCardDoc;
+  if (!doc?.storedPath) {
+    throw ApiError.notFound("Document not uploaded");
+  }
+
+  const absPath = path.resolve(env.uploadDir, doc.storedPath);
+  if (!absPath.startsWith(path.resolve(env.uploadDir))) {
+    throw ApiError.forbidden("Invalid document path");
+  }
+
+  let buffer;
+  try {
+    buffer = await readDecryptedDocument(absPath, doc.storedPath);
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      throw ApiError.notFound("Document file not found in storage");
     }
-  });
+    throw ApiError.badRequest("Could not decrypt document");
+  }
+
+  return {
+    buffer,
+    mimeType: doc.mimeType,
+    fileName: doc.fileName
+  };
 }
 
 function validateYob(yobValue) {
@@ -508,31 +534,7 @@ export async function getStudentDocumentFile({ schoolId, uid, docType }) {
     throw ApiError.notFound("Student not found in your school");
   }
 
-  const doc = docType === "aadhaar" ? student.aadhaarDoc : student.idCardDoc;
-  if (!doc?.storedPath) {
-    throw ApiError.notFound("Document not uploaded");
-  }
-
-  const absPath = path.resolve(env.uploadDir, doc.storedPath);
-  if (!absPath.startsWith(path.resolve(env.uploadDir))) {
-    throw ApiError.forbidden("Invalid document path");
-  }
-
-  let buffer;
-  try {
-    buffer = await readDecryptedDocument(absPath);
-  } catch (err) {
-    if (err?.code === "ENOENT") {
-      throw ApiError.notFound("Document file not found in storage");
-    }
-    throw ApiError.badRequest("Could not decrypt document");
-  }
-
-  return {
-    buffer,
-    mimeType: doc.mimeType,
-    fileName: doc.fileName
-  };
+  return readStudentDocumentResult(student, docType);
 }
 
 /**
@@ -843,35 +845,11 @@ export async function adminGetStudentDocumentFile({ uid, docType }) {
     throw ApiError.notFound("Student not found");
   }
 
-  const doc = docType === "aadhaar" ? student.aadhaarDoc : student.idCardDoc;
-  if (!doc?.storedPath) {
-    throw ApiError.notFound("Document not uploaded");
-  }
-
-  const absPath = path.resolve(env.uploadDir, doc.storedPath);
-  if (!absPath.startsWith(path.resolve(env.uploadDir))) {
-    throw ApiError.forbidden("Invalid document path");
-  }
-
-  let buffer;
-  try {
-    buffer = await readDecryptedDocument(absPath);
-  } catch (err) {
-    if (err?.code === "ENOENT") {
-      throw ApiError.notFound("Document file not found in storage");
-    }
-    throw ApiError.badRequest("Could not decrypt document");
-  }
-
-  return {
-    buffer,
-    mimeType: doc.mimeType,
-    fileName: doc.fileName
-  };
+  return readStudentDocumentResult(student, docType);
 }
 
 /**
- * Purges all uploaded Aadhaar/School ID encrypted document files from disk and clears student doc metadata.
+ * Purges all uploaded Aadhaar/School ID encrypted document files from disk/MongoDB and clears student doc metadata.
  */
 export async function purgeAllDocumentFiles() {
   let deletedFiles = 0;
@@ -890,6 +868,8 @@ export async function purgeAllDocumentFiles() {
     }
   }
 
+  const deletedBlobs = await purgeAllEncryptedBlobs();
+
   const result = await Student.updateMany(
     {
       $or: [{ aadhaarDoc: { $ne: null } }, { idCardDoc: { $ne: null } }]
@@ -903,7 +883,7 @@ export async function purgeAllDocumentFiles() {
   );
 
   return {
-    deletedFiles,
+    deletedFiles: Math.max(deletedFiles, deletedBlobs),
     clearedStudents: result.modifiedCount || 0
   };
 }

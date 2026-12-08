@@ -11,6 +11,7 @@ import { User } from "../features/auth/user.model.js";
 import { School } from "../features/schools/school.model.js";
 import { Student } from "../features/students/student.model.js";
 import { IdCounter } from "../features/students/idCounter.model.js";
+import { DocumentBlob } from "../features/students/documentBlob.model.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -38,6 +39,7 @@ export async function runSeed() {
   console.log("Clearing old collections (including old storageentries data)...");
   await Promise.all([
     Student.deleteMany({}),
+    DocumentBlob.deleteMany({}),
     School.deleteMany({}),
     IdCounter.deleteMany({}),
     User.deleteMany({}),
