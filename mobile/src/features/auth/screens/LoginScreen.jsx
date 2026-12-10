@@ -164,7 +164,7 @@ export default function LoginScreen() {
                   <Ionicons name="lock-closed-outline" size={20} color={COLORS.textMuted} />
                   <TextInput
                     style={styles.input}
-                    placeholder="Enter School ID (e.g. 2448)"
+                    placeholder="Enter your School ID"
                     placeholderTextColor={COLORS.textMuted}
                     secureTextEntry={!showPassword}
                     autoCapitalize="characters"
