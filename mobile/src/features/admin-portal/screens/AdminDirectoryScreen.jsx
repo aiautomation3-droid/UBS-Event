@@ -128,13 +128,15 @@ export default function AdminDirectoryScreen() {
         limit: 40,
         search: debouncedSearch
       }),
-    enabled: !selectedSchool && debouncedSearch.length > 0
+    enabled: !selectedSchool && debouncedSearch.length > 0,
+    placeholderData: (prev) => prev
   });
 
   const schoolStudentsQuery = useQuery({
     queryKey: ["admin", "school-students", selectedSchool?.id],
     queryFn: () => listAllAdminSchoolStudents(selectedSchool.id),
-    enabled: Boolean(selectedSchool?.id)
+    enabled: Boolean(selectedSchool?.id),
+    placeholderData: (prev) => prev
   });
 
   const kpiFilteredStudentsQuery = useQuery({
@@ -144,7 +146,8 @@ export default function AdminDirectoryScreen() {
         status: kpiFilter === "changed" ? "all" : kpiFilter,
         changedOnly: kpiFilter === "changed"
       }),
-    enabled: !selectedSchool && kpiFilter !== "all"
+    enabled: !selectedSchool && kpiFilter !== "all",
+    placeholderData: (prev) => prev
   });
 
   const changedFallback = useMemo(

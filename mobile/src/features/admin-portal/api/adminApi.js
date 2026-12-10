@@ -1,6 +1,11 @@
 import { axiosClient } from "../../../shared/api/axiosClient.js";
 import { fetchProtectedDocumentPreview } from "../../../shared/utils/docPreview.js";
 
+export async function getAdminSyncVersion() {
+  const res = await axiosClient.get("/admin/sync-version");
+  return res.data.data?.version ?? null;
+}
+
 export async function getAdminOverview() {
   const res = await axiosClient.get("/admin/overview");
   return res.data.data;

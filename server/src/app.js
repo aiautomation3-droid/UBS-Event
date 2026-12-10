@@ -11,6 +11,7 @@ import adminStudentRoutes from "./features/students/adminStudent.routes.js";
 import analyticsRoutes from "./features/analytics/analytics.routes.js";
 import exportRoutes from "./features/exports/export.routes.js";
 import { errorHandler, notFoundHandler } from "./shared/middleware/errorHandler.js";
+import { trackAdminMutations } from "./shared/utils/adminSyncState.js";
 
 const app = express();
 
@@ -46,14 +47,14 @@ app.get("/api/health", (_req, res) => {
 app.use("/api/auth", authRoutes);
 
 // Teacher-only portal routes
-app.use("/api/teacher/school", teacherSchoolRoutes);
-app.use("/api/teacher/students", teacherStudentRoutes);
+app.use("/api/teacher/school", trackAdminMutations, teacherSchoolRoutes);
+app.use("/api/teacher/students", trackAdminMutations, teacherStudentRoutes);
 
 // Admin-only portal routes (blocked for teachers with 403)
-app.use("/api/admin/schools", adminSchoolRoutes);
-app.use("/api/admin", analyticsRoutes);
-app.use("/api/admin", exportRoutes);
-app.use("/api/admin", adminStudentRoutes);
+app.use("/api/admin/schools", trackAdminMutations, adminSchoolRoutes);
+app.use("/api/admin", trackAdminMutations, analyticsRoutes);
+app.use("/api/admin", trackAdminMutations, exportRoutes);
+app.use("/api/admin", trackAdminMutations, adminStudentRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

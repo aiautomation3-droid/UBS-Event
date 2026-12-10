@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { StatusBar } from "expo-status-bar";
 import { Pressable, StyleSheet, Text } from "react-native";
+import { useAdminLiveSync } from "../features/admin-portal/hooks/useAdminLiveSync.js";
 import AdminDirectoryScreen from "../features/admin-portal/screens/AdminDirectoryScreen.jsx";
 import { useAuth } from "../features/auth/context/AuthContext.jsx";
 import HeaderBrandLogo from "../shared/components/HeaderBrandTitle.jsx";
@@ -11,6 +12,7 @@ const Stack = createNativeStackNavigator();
 
 export default function AdminNavigator() {
   const { logout } = useAuth();
+  useAdminLiveSync();
 
   return (
     <>
