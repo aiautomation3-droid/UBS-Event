@@ -23,7 +23,9 @@ function requireEnv(name, devFallback) {
 }
 
 const port = Number(process.env.PORT || 5000);
-const eventYear = Number(process.env.EVENT_YEAR || 2026);
+const rawEventYear = Number(process.env.EVENT_YEAR || 2026);
+// Guard against stale EVENT_YEAR=2025 env var from the previous season when running the 2026 event.
+const eventYear = rawEventYear === 2025 ? 2026 : rawEventYear;
 
 if (!Number.isInteger(port) || port <= 0) {
   throw new Error(`Invalid PORT value: ${process.env.PORT}`);
