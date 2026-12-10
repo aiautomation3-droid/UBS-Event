@@ -6,7 +6,9 @@ import {
   ATTENDANCE_VALUES,
   EVENT_YEAR,
   GENDERS,
+  MAX_EVENT_AGE,
   MAX_YOB,
+  MIN_EVENT_AGE,
   MIN_YOB,
   STUDENT_STATUSES
 } from "../../config/eventRules.js";
@@ -31,6 +33,35 @@ import { School } from "../schools/school.model.js";
 import { getSchoolStats } from "../schools/school.service.js";
 import { IdCounter } from "./idCounter.model.js";
 import { Student } from "./student.model.js";
+
+function applyCategoryFilter(filter, categoryId) {
+  if (!categoryId || categoryId === "all") return;
+  const bracket = ALL_18_CATEGORIES.find((c) => c.id === categoryId);
+  if (!bracket) {
+    throw ApiError.badRequest(`Invalid category filter: ${categoryId}`);
+  }
+  const csvCode = `${bracket.gender === "Girl" ? "G" : "B"}${String(bracket.bracketKey).padStart(2, "0")}`;
+  const minValidYob = EVENT_YEAR - MAX_EVENT_AGE;
+  const maxValidYob = EVENT_YEAR - MIN_EVENT_AGE;
+  const yobRange = {
+    $gte: EVENT_YEAR - bracket.maxAge,
+    $lte: EVENT_YEAR - bracket.minAge
+  };
+
+  filter.gender = bracket.gender;
+  filter.$and = [
+    ...(filter.$and || []),
+    {
+      $or: [
+        { yob: yobRange },
+        {
+          csvCategory: csvCode,
+          $or: [{ yob: { $lt: minValidYob } }, { yob: { $gt: maxValidYob } }]
+        }
+      ]
+    }
+  ];
+}
 
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -157,15 +188,7 @@ export async function listTeacherStudents(schoolId, { status = "all", categoryId
   }
 
   if (categoryId && categoryId !== "all") {
-    const bracket = ALL_18_CATEGORIES.find((c) => c.id === categoryId);
-    if (!bracket) {
-      throw ApiError.badRequest(`Invalid category filter: ${categoryId}`);
-    }
-    filter.gender = bracket.gender;
-    filter.yob = {
-      $gte: EVENT_YEAR - bracket.maxAge,
-      $lte: EVENT_YEAR - bracket.minAge
-    };
+    applyCategoryFilter(filter, categoryId);
   }
 
   const trimmedSearch = String(search || "").trim();
@@ -600,15 +623,7 @@ export async function buildAdminStudentFilter({
   }
 
   if (categoryId && categoryId !== "all") {
-    const bracket = ALL_18_CATEGORIES.find((c) => c.id === categoryId);
-    if (!bracket) {
-      throw ApiError.badRequest(`Invalid category filter: ${categoryId}`);
-    }
-    filter.gender = bracket.gender;
-    filter.yob = {
-      $gte: EVENT_YEAR - bracket.maxAge,
-      $lte: EVENT_YEAR - bracket.minAge
-    };
+    applyCategoryFilter(filter, categoryId);
   }
 
   const trimmedSearch = String(search || "").trim();

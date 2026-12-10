@@ -288,7 +288,7 @@ function StudentVerificationContent({
       reportError("Please enter athlete full name.");
       return;
     }
-    if (!Number.isInteger(parsedYob) || parsedYob < 2005 || parsedYob > 2020) {
+    if (!Number.isInteger(parsedYob) || parsedYob < 2005 || parsedYob >= EVENT_YEAR) {
       reportError("Please enter a valid 4-digit Year of Birth (e.g. 2014).");
       return;
     }
@@ -296,7 +296,7 @@ function StudentVerificationContent({
     try {
       if (!isEdit) {
         if (!categoryInfo.valid) {
-          reportError("Walk-in athlete must be aged 7–15 years (YOB 2010–2018).");
+          reportError(`Walk-in athlete must be aged 7–15 years (YOB ${EVENT_YEAR - 15}–${EVENT_YEAR - 7}).`);
           return;
         }
         await createWalkInMutation.mutateAsync({

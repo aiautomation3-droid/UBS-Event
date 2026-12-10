@@ -6,7 +6,11 @@ import bcrypt from "bcryptjs";
 import { parse } from "fast-csv";
 import { connectDB } from "../config/db.js";
 import { EVENT_YEAR, ROLES } from "../config/eventRules.js";
-import { getAgeFromYob, getCounterKey } from "../shared/utils/categoryHelper.js";
+import {
+  getAgeFromYob,
+  getCounterKey,
+  parseCsvCategory
+} from "../shared/utils/categoryHelper.js";
 import { User } from "../features/auth/user.model.js";
 import { School } from "../features/schools/school.model.js";
 import { Student } from "../features/students/student.model.js";
@@ -48,17 +52,19 @@ export async function runSeed() {
 
   const rows = await parseRealCsvRows();
 
-  // Preserve first-seen order of unique real school names (trimmed)
+  // Preserve first-seen order of unique schools keyed by School ID (or School Name fallback)
   const schoolMap = new Map();
   let schoolSeq = 0;
 
   for (const row of rows) {
     const rawSchoolName = normalizeWhitespace(row["School Name"]);
+    const rawSchoolId = normalizeWhitespace(row["School ID"]);
     if (!rawSchoolName) continue;
-    if (!schoolMap.has(rawSchoolName)) {
+    const schoolKey = rawSchoolId || rawSchoolName;
+    if (!schoolMap.has(schoolKey)) {
       schoolSeq += 1;
-      schoolMap.set(rawSchoolName, {
-        code: `SCH-${String(schoolSeq).padStart(3, "0")}`,
+      schoolMap.set(schoolKey, {
+        code: rawSchoolId ? `SCH-${rawSchoolId}` : `SCH-${String(schoolSeq).padStart(3, "0")}`,
         name: rawSchoolName,
         originalName: rawSchoolName,
         area: "Pune",
@@ -68,6 +74,7 @@ export async function runSeed() {
   }
 
   const insertedSchools = await School.insertMany(Array.from(schoolMap.values()));
+  const schoolIdByCode = new Map(insertedSchools.map((s) => [s.code, s._id]));
   const schoolIdByName = new Map(insertedSchools.map((s) => [s.name, s._id]));
 
   const maxSeqByBucket = new Map();
@@ -82,13 +89,26 @@ export async function runSeed() {
     const firstName = normalizeWhitespace(row["First Name"]);
     const fullName = `${firstName} ${lastName}`.trim();
     const schoolName = normalizeWhitespace(row["School Name"]);
+    const rawSchoolId = normalizeWhitespace(row["School ID"]);
     const yob = Number.parseInt(normalizeWhitespace(row.Year), 10);
     const rawGender = normalizeWhitespace(row.Gender).toUpperCase();
-    const gender = rawGender === "W" ? "Girl" : "Boy";
+    const gender =
+      rawGender === "W" || rawGender === "GIRL" || rawGender === "F"
+        ? "Girl"
+        : rawGender === "M" || rawGender === "BOY"
+          ? "Boy"
+          : csvCategory.startsWith("G") || bibNo.startsWith("G")
+            ? "Girl"
+            : "Boy";
     const nation = normalizeWhitespace(row.Nation).toUpperCase() || "IND";
     const eventCode = normalizeWhitespace(row["Event Code"]).toUpperCase() || "AKC";
 
-    const age = getAgeFromYob(yob, EVENT_YEAR);
+    const parsedCat = parseCsvCategory(csvCategory);
+    const computedAge = getAgeFromYob(yob, EVENT_YEAR);
+    const age =
+      computedAge >= 7 && computedAge <= 15
+        ? computedAge
+        : parsedCat?.age || computedAge;
     const counterKey = getCounterKey(gender, age, EVENT_YEAR);
 
     const trailingNumMatch = bibNo.match(/(\d{2})$/);
@@ -97,9 +117,13 @@ export async function runSeed() {
     const seqNum = Math.max(parsedSeq, 1);
     maxSeqByBucket.set(counterKey, Math.max(prevMax, seqNum));
 
+    const resolvedSchoolId =
+      (rawSchoolId ? schoolIdByCode.get(`SCH-${rawSchoolId}`) : null) ||
+      schoolIdByName.get(schoolName);
+
     studentDocs.push({
       uid: `STU-${String(uidCounter).padStart(4, "0")}`,
-      schoolId: schoolIdByName.get(schoolName),
+      schoolId: resolvedSchoolId,
       studentId: bibNo,
       originalStudentId: bibNo,
       seqNum,

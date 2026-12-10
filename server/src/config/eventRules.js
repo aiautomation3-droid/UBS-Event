@@ -4,7 +4,7 @@ export const EVENT_YEAR = env.eventYear;
 export const MIN_EVENT_AGE = 7;
 export const MAX_EVENT_AGE = 15;
 export const MIN_YOB = 2005;
-export const MAX_YOB = 2023;
+export const MAX_YOB = 2025;
 
 export const ROLES = Object.freeze({
   TEACHER: "teacher",

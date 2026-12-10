@@ -11,7 +11,11 @@ import {
   View
 } from "react-native";
 import StatusBadge from "../../../shared/components/StatusBadge.jsx";
-import { AGE_BRACKETS, EVENT_YEAR, getCategoryInfo } from "../../../shared/constants/categories.js";
+import {
+  AGE_BRACKETS,
+  EVENT_YEAR,
+  getEffectiveCategoryInfo
+} from "../../../shared/constants/categories.js";
 import { COLORS, FONTS } from "../../../shared/constants/theme.js";
 import { useTeacherSchool } from "../hooks/useTeacherSchool.js";
 import { useTeacherStudents } from "../hooks/useTeacherStudents.js";
@@ -59,7 +63,7 @@ export default function TeacherCategoriesScreen({ route, navigation }) {
     const students = studentsQuery.data?.students || [];
     const countsByCat = new Map();
     for (const s of students) {
-      const info = getCategoryInfo(s.gender, s.yob, EVENT_YEAR);
+      const info = getEffectiveCategoryInfo(s, EVENT_YEAR);
       if (!info.valid) continue;
       if (!countsByCat.has(info.categoryId)) {
         countsByCat.set(info.categoryId, { total: 0, confirmed: 0, pending: 0 });

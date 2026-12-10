@@ -1,4 +1,4 @@
-export const EVENT_YEAR = 2025;
+export const EVENT_YEAR = 2026;
 export const MIN_EVENT_AGE = 7;
 export const MAX_EVENT_AGE = 15;
 
@@ -66,6 +66,31 @@ export function getCategoryInfo(gender, yob, eventYear = EVENT_YEAR) {
     categoryId: `${gender}-${bracket.key}`,
     categoryLabel: `${genderLabel} • ${bracket.label}`
   };
+}
+
+export function parseCsvCategory(csvCategory) {
+  const match = String(csvCategory || "")
+    .trim()
+    .toUpperCase()
+    .match(/^([GB])(\d{2})$/);
+  if (!match) return null;
+  const gender = match[1] === "G" ? "Girl" : "Boy";
+  const age = Number.parseInt(match[2], 10);
+  const bracket = AGE_BRACKETS.find((b) => age >= b.minAge && age <= b.maxAge);
+  if (!bracket) return null;
+  const genderLabel = gender === "Girl" ? "Girls" : "Boys";
+  return {
+    valid: true,
+    age,
+    categoryId: `${gender}-${bracket.key}`,
+    categoryLabel: `${genderLabel} • ${bracket.label}`
+  };
+}
+
+export function getEffectiveCategoryInfo(student, eventYear = EVENT_YEAR) {
+  const byYob = getCategoryInfo(student?.gender, student?.yob, eventYear);
+  if (byYob.valid) return byYob;
+  return parseCsvCategory(student?.csvCategory) || byYob;
 }
 
 export function generateStudentId(gender, yob, seqNum = 1, eventYear = EVENT_YEAR) {

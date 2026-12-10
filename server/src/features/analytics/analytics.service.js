@@ -1,5 +1,5 @@
 import { ALL_18_CATEGORIES, EVENT_YEAR } from "../../config/eventRules.js";
-import { getCategoryInfo } from "../../shared/utils/categoryHelper.js";
+import { resolveEffectiveCategoryInfo } from "../../shared/utils/categoryHelper.js";
 import { School } from "../schools/school.model.js";
 import { Student } from "../students/student.model.js";
 
@@ -72,7 +72,12 @@ export async function getCategoriesOverview() {
   const grouped = await Student.aggregate([
     {
       $group: {
-        _id: { gender: "$gender", yob: "$yob", status: "$status" },
+        _id: {
+          gender: "$gender",
+          yob: "$yob",
+          csvCategory: "$csvCategory",
+          status: "$status"
+        },
         count: { $sum: 1 }
       }
     }
@@ -92,7 +97,7 @@ export async function getCategoriesOverview() {
   }
 
   for (const row of grouped) {
-    const info = getCategoryInfo(row._id.gender, row._id.yob, EVENT_YEAR);
+    const info = resolveEffectiveCategoryInfo(row._id, EVENT_YEAR);
     if (!info.valid) continue;
     const bucket = bucketMap.get(info.categoryId);
     if (!bucket) continue;

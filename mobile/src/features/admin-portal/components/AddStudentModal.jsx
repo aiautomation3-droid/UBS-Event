@@ -65,7 +65,7 @@ function AddStudentForm({ schools, onClose, createStudentMutation }) {
       return;
     }
     if (!category.valid) {
-      showToast("Age must be 7–15 years (YOB 2010–2018).", "error");
+      showToast(`Age must be 7–15 years (YOB ${EVENT_YEAR - 15}–${EVENT_YEAR - 7}).`, "error");
       return;
     }
 

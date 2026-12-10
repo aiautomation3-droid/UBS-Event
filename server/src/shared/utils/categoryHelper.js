@@ -56,6 +56,38 @@ export function generateStudentId(gender, yob, seqNum, eventYear = EVENT_YEAR) {
 }
 
 /**
+ * Parses a CSV category code like G07 or B15 into { gender, bracketKey, categoryId } if valid.
+ */
+export function parseCsvCategory(csvCategory) {
+  const match = String(csvCategory || "")
+    .trim()
+    .toUpperCase()
+    .match(/^([GB])(\d{2})$/);
+  if (!match) return null;
+  const gender = match[1] === "G" ? "Girl" : "Boy";
+  const age = Number.parseInt(match[2], 10);
+  const bracket = AGE_BRACKETS.find((b) => age >= b.minAge && age <= b.maxAge);
+  if (!bracket) return null;
+  const genderPlural = gender === "Girl" ? "Girls" : "Boys";
+  return {
+    valid: true,
+    age,
+    bracketKey: bracket.key,
+    categoryId: `${gender}-${bracket.key}`,
+    categoryLabel: `${genderPlural} • ${bracket.label} (${age} yrs)`
+  };
+}
+
+/**
+ * Resolves a student's category from gender/YOB, falling back to csvCategory when YOB is out of range.
+ */
+export function resolveEffectiveCategoryInfo(student, eventYear = EVENT_YEAR) {
+  const byYob = getCategoryInfo(student?.gender, student?.yob, eventYear);
+  if (byYob.valid) return byYob;
+  return parseCsvCategory(student?.csvCategory) || byYob;
+}
+
+/**
  * Builds the atomic IdCounter document key for a (eventYear, gender, age) bucket.
  */
 export function getCounterKey(gender, age, eventYear = EVENT_YEAR) {
