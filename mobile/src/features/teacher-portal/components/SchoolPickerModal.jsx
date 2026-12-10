@@ -47,7 +47,7 @@ export default function SchoolPickerModal({
           <Ionicons name="search" size={16} color="#94a3b8" />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search school name or code (SCH-001)..."
+            placeholder="Search school name or ID (2448)..."
             placeholderTextColor="#94a3b8"
             value={search}
             onChangeText={setSearch}

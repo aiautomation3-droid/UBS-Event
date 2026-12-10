@@ -31,7 +31,7 @@ export default function LoginScreen() {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [schoolSearch, setSchoolSearch] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
   const [focusedField, setFocusedField] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -48,15 +48,13 @@ export default function LoginScreen() {
     return list.filter(
       (sc) =>
         sc.name.toLowerCase().includes(q) ||
-        (sc.area || "").toLowerCase().includes(q) ||
-        sc.code.toLowerCase().includes(q)
+        (sc.area || "").toLowerCase().includes(q)
     );
   }, [schoolsQuery.data, schoolSearch]);
 
   function handleSelectSchool(school) {
     setSelectedSchool(school);
-    setPassword(school.code || "");
-    setShowPassword(true);
+    setPassword("");
     setErrorMessage("");
     setSchoolSearch("");
     setDropdownOpen(false);
@@ -123,7 +121,7 @@ export default function LoginScreen() {
             <View style={styles.sheetHeader}>
               <Text style={styles.heading}>Teacher Sign in</Text>
               <Text style={styles.helperText}>
-                Select your school name to view its School ID and sign in.
+                Select your school name and enter your School ID to sign in.
               </Text>
             </View>
 
@@ -166,7 +164,7 @@ export default function LoginScreen() {
                   <Ionicons name="lock-closed-outline" size={20} color={COLORS.textMuted} />
                   <TextInput
                     style={styles.input}
-                    placeholder="School ID will appear here"
+                    placeholder="Enter School ID (e.g. 2448)"
                     placeholderTextColor={COLORS.textMuted}
                     secureTextEntry={!showPassword}
                     autoCapitalize="characters"

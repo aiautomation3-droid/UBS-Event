@@ -81,7 +81,7 @@ function AddSchoolForm({ onClose, createSchoolMutation }) {
               style={styles.input}
               value={code}
               onChangeText={setCode}
-              placeholder="e.g. SCH-143"
+              placeholder="e.g. 2448"
               placeholderTextColor={COLORS.textMuted}
               autoCapitalize="characters"
             />

@@ -64,7 +64,7 @@ export async function runSeed() {
     if (!schoolMap.has(schoolKey)) {
       schoolSeq += 1;
       schoolMap.set(schoolKey, {
-        code: rawSchoolId ? `SCH-${rawSchoolId}` : `SCH-${String(schoolSeq).padStart(3, "0")}`,
+        code: rawSchoolId || String(schoolSeq).padStart(3, "0"),
         name: rawSchoolName,
         originalName: rawSchoolName,
         area: "Pune",
@@ -118,7 +118,7 @@ export async function runSeed() {
     maxSeqByBucket.set(counterKey, Math.max(prevMax, seqNum));
 
     const resolvedSchoolId =
-      (rawSchoolId ? schoolIdByCode.get(`SCH-${rawSchoolId}`) : null) ||
+      (rawSchoolId ? schoolIdByCode.get(rawSchoolId.toUpperCase()) : null) ||
       schoolIdByName.get(schoolName);
 
     studentDocs.push({

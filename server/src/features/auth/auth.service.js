@@ -59,13 +59,12 @@ export function formatUserResponse(user) {
  */
 export async function listLoginSchools() {
   const schools = await School.find({})
-    .select("code name area")
-    .sort({ name: 1, code: 1 })
+    .select("name area")
+    .sort({ name: 1 })
     .lean();
 
   return schools.map((sc) => ({
     id: String(sc._id),
-    code: sc.code,
     name: sc.name,
     area: sc.area
   }));
