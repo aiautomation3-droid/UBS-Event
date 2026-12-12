@@ -305,6 +305,9 @@ export async function updateTeacherStudent({ schoolId, userId, uid, payload = {}
 
     const nameEditedNow =
       trimmedName.toLowerCase() !== String(student.name || "").trim().toLowerCase();
+    const nameEditedFromOriginal =
+      trimmedName.toLowerCase() !==
+      String(student.originalName || student.name || "").trim().toLowerCase();
 
     for (const item of uploadedDocs) {
       if (item.doc.verification?.status !== "matched" || nameEditedNow) {
@@ -345,23 +348,18 @@ export async function updateTeacherStudent({ schoolId, userId, uid, payload = {}
       }
     }
 
-    const failedDoc = uploadedDocs.find(
-      (item) => item.doc.verification && item.doc.verification.status !== "matched"
-    );
-    if (failedDoc) {
-      await student.save();
-      throw ApiError.badRequest(
-        failedDoc.doc.verification?.mismatchReason ||
-          `${failedDoc.label} does not match this student. Please upload a valid ${failedDoc.label} or remove it before confirming.`
-      );
-    }
-
     const hasMatchedDoc = uploadedDocs.some(
       (item) => item.doc.verification?.status === "matched"
     );
-    if (!hasMatchedDoc) {
+    const failedDoc = uploadedDocs.find(
+      (item) => item.doc.verification && item.doc.verification.status !== "matched"
+    );
+
+    if (!hasMatchedDoc && !nameEditedNow && !nameEditedFromOriginal) {
+      await student.save();
       throw ApiError.badRequest(
-        "Document verification is required. Please re-upload a clear Aadhaar Card or School ID Card matching the student's name."
+        failedDoc?.doc?.verification?.mismatchReason ||
+          "Document verification is required. Please re-upload a clear Aadhaar Card or School ID Card matching the student's name."
       );
     }
     attendance = "Present";

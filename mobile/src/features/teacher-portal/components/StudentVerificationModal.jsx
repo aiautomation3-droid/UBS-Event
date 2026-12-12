@@ -322,8 +322,16 @@ function StudentVerificationContent({
 
       const nameChangedInModal =
         trimmedName.toLowerCase() !== String(student.name || "").trim().toLowerCase();
+      const nameChangedFromOriginal =
+        trimmedName.toLowerCase() !==
+        String(student.originalName || student.name || "").trim().toLowerCase();
 
-      if (status === "confirmed" && (invalidDoc || !hasMatchedDoc) && !nameChangedInModal) {
+      if (
+        status === "confirmed" &&
+        !hasMatchedDoc &&
+        !nameChangedInModal &&
+        !nameChangedFromOriginal
+      ) {
         reportError(
           invalidDoc?.verification?.mismatchReason ||
             "Uploaded document does not match student details. Re-upload a clear matching Aadhaar Card or School ID Card before confirming."
