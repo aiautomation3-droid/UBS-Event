@@ -34,7 +34,7 @@ import { getSchoolStats } from "../schools/school.service.js";
 import { IdCounter } from "./idCounter.model.js";
 import { Student } from "./student.model.js";
 
-function applyCategoryFilter(filter, categoryId) {
+export function applyCategoryFilter(filter, categoryId) {
   if (!categoryId || categoryId === "all") return;
   const bracket = ALL_18_CATEGORIES.find((c) => c.id === categoryId);
   if (!bracket) {

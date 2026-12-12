@@ -1,10 +1,11 @@
 import ExcelJS from "exceljs";
 import mongoose from "mongoose";
 import { env } from "../../config/env.js";
-import { EVENT_YEAR } from "../../config/eventRules.js";
+import { ALL_18_CATEGORIES, EVENT_YEAR } from "../../config/eventRules.js";
 import { getCategoryInfo } from "../../shared/utils/categoryHelper.js";
 import { School } from "../schools/school.model.js";
 import { Student } from "../students/student.model.js";
+import { applyCategoryFilter } from "../students/student.service.js";
 
 function safeExcelText(value) {
   const text = String(value ?? "");
@@ -52,38 +53,43 @@ function formatVerificationLabel(status) {
 
 const VALID_FILTERS = new Set(["all", "confirmed", "rejected", "changed"]);
 
-function getSheetAndFileMeta(filter, schoolCode = "") {
+function getSheetAndFileMeta(filter, schoolCode = "", categoryCode = "") {
   const safeSchool = schoolCode
     ? `${schoolCode.toLowerCase().replace(/[^a-z0-9_-]/g, "")}_`
     : "";
+  const safeCategory = categoryCode
+    ? `${categoryCode.toLowerCase().replace(/[^a-z0-9_-]/g, "")}_`
+    : "";
+  const sheetPrefix = categoryCode ? `${categoryCode.toUpperCase()} ` : "";
+  const filePrefix = `athletes_${safeSchool}${safeCategory}`;
 
   if (filter === "confirmed") {
     return {
-      sheetName: "Confirmed Athletes",
-      fileName: `athletes_${safeSchool}confirmed.xlsx`
+      sheetName: `${sheetPrefix}Confirmed Athletes`.slice(0, 31),
+      fileName: `${filePrefix}confirmed.xlsx`
     };
   }
   if (filter === "rejected") {
     return {
-      sheetName: "Rejected Athletes",
-      fileName: `athletes_${safeSchool}rejected.xlsx`
+      sheetName: `${sheetPrefix}Rejected Athletes`.slice(0, 31),
+      fileName: `${filePrefix}rejected.xlsx`
     };
   }
   if (filter === "changed") {
     return {
-      sheetName: "Changed Athletes",
-      fileName: `athletes_${safeSchool}changed.xlsx`
+      sheetName: `${sheetPrefix}Changed Athletes`.slice(0, 31),
+      fileName: `${filePrefix}changed.xlsx`
     };
   }
   if (filter === "all") {
     return {
-      sheetName: "All Athletes",
-      fileName: `athletes_${safeSchool}all.xlsx`
+      sheetName: `${sheetPrefix}All Athletes`.slice(0, 31),
+      fileName: `${filePrefix}all.xlsx`
     };
   }
   return {
-    sheetName: "Athletes Report",
-    fileName: `athletes_${safeSchool}confirmed_rejected.xlsx`
+    sheetName: `${sheetPrefix}Athletes Report`.slice(0, 31),
+    fileName: `${filePrefix}confirmed_rejected.xlsx`
   };
 }
 
@@ -109,7 +115,7 @@ function getStatusColors(rowStatus) {
  */
 export async function streamConfirmedAndRejectedExcel(
   res,
-  { clientOrigin, filter: rawFilter = "", schoolId = "" } = {}
+  { clientOrigin, filter: rawFilter = "", schoolId = "", categoryId = "" } = {}
 ) {
   const appBaseUrl = resolveAppBaseUrl(clientOrigin);
   const filterKey = String(rawFilter || "").trim().toLowerCase();
@@ -117,11 +123,20 @@ export async function streamConfirmedAndRejectedExcel(
 
   const query = {};
   let schoolCode = "";
+  let categoryCode = "";
 
   if (schoolId && mongoose.Types.ObjectId.isValid(schoolId)) {
     query.schoolId = schoolId;
     const sc = await School.findById(schoolId).select("code").lean();
     schoolCode = sc?.code || "";
+  }
+
+  if (categoryId && categoryId !== "all") {
+    applyCategoryFilter(query, categoryId);
+    const cat = ALL_18_CATEGORIES.find((c) => c.id === categoryId);
+    if (cat) {
+      categoryCode = `${cat.gender === "Girl" ? "G" : "B"}${String(cat.bracketKey).padStart(2, "0")}`;
+    }
   }
 
   if (normalizedFilter === "confirmed") {
@@ -193,7 +208,7 @@ export async function streamConfirmedAndRejectedExcel(
     });
   });
 
-  const { sheetName, fileName } = getSheetAndFileMeta(normalizedFilter, schoolCode);
+  const { sheetName, fileName } = getSheetAndFileMeta(normalizedFilter, schoolCode, categoryCode);
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Athletics Kids Cup Event Portal";

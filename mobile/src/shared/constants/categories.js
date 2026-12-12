@@ -34,6 +34,7 @@ export const AGE_BRACKETS = [
 export const ALL_18_CATEGORIES = ["Girl", "Boy"].flatMap((gender) =>
   AGE_BRACKETS.map((bracket) => ({
     id: `${gender}-${bracket.key}`,
+    code: `${gender === "Girl" ? "G" : "B"}${String(bracket.key).padStart(2, "0")}`,
     gender,
     bracketKey: bracket.key,
     label: `${gender === "Girl" ? "Girls" : "Boys"} • ${bracket.label}`,

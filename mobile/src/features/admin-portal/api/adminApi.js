@@ -69,6 +69,7 @@ export async function listAdminDirectory({
 export async function listAllAdminFilteredStudents({
   schoolId = "all",
   status = "all",
+  categoryId = "all",
   changedOnly = false,
   search = ""
 } = {}) {
@@ -82,7 +83,7 @@ export async function listAllAdminFilteredStudents({
       limit: 100,
       schoolId,
       status,
-      categoryId: "all",
+      categoryId,
       search,
       changedOnly
     });
@@ -144,7 +145,11 @@ function parseExportFileName(headers, fallbackName) {
   return match?.[1] || fallbackName;
 }
 
-export async function downloadConfirmedRejectedExcel({ filter = "all", schoolId = null } = {}) {
+export async function downloadConfirmedRejectedExcel({
+  filter = "all",
+  schoolId = null,
+  categoryId = "all"
+} = {}) {
   try {
     const clientOrigin =
       typeof window !== "undefined" && window.location?.origin
@@ -154,7 +159,8 @@ export async function downloadConfirmedRejectedExcel({ filter = "all", schoolId 
       params: {
         ...(clientOrigin ? { clientOrigin } : {}),
         ...(filter ? { filter } : {}),
-        ...(schoolId ? { schoolId } : {})
+        ...(schoolId ? { schoolId } : {}),
+        ...(categoryId && categoryId !== "all" ? { categoryId } : {})
       },
       responseType: "blob"
     });

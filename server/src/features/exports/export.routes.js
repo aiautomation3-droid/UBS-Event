@@ -22,7 +22,8 @@ router.get("/students/export-excel", async (req, res, next) => {
     const clientOrigin = req.query.clientOrigin || req.get("origin");
     const filter = req.query.filter;
     const schoolId = req.query.schoolId;
-    await streamConfirmedAndRejectedExcel(res, { clientOrigin, filter, schoolId });
+    const categoryId = req.query.categoryId;
+    await streamConfirmedAndRejectedExcel(res, { clientOrigin, filter, schoolId, categoryId });
   } catch (error) {
     next(error);
   }

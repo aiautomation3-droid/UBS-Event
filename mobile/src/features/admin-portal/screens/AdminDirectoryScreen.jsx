@@ -17,6 +17,11 @@ import {
 import EventIdChip from "../../../shared/components/EventIdChip.jsx";
 import StatusBadge from "../../../shared/components/StatusBadge.jsx";
 import { useToast } from "../../../shared/components/ToastContext.jsx";
+import {
+  ALL_18_CATEGORIES,
+  EVENT_YEAR,
+  getEffectiveCategoryInfo
+} from "../../../shared/constants/categories.js";
 import { COLORS, FONTS } from "../../../shared/constants/theme.js";
 import {
   downloadConfirmedRejectedExcel,
@@ -47,10 +52,32 @@ function hasStudentChanges(item) {
   return nameChanged || yobChanged || bibChanged;
 }
 
+function matchesStudentFilter(st, queryText, kpiFilter, includeSchool = false) {
+  if (kpiFilter === "confirmed" && st.status !== "confirmed") return false;
+  if (kpiFilter === "rejected" && st.status !== "rejected") return false;
+  if (kpiFilter === "changed" && !hasStudentChanges(st)) return false;
+
+  const q = String(queryText || "").trim().toLowerCase();
+  if (!q) return true;
+
+  return [
+    st?.name,
+    st?.originalName,
+    st?.studentId,
+    st?.originalStudentId,
+    st?.uid,
+    String(st?.yob || ""),
+    ...(includeSchool ? [st?.school?.name, st?.school?.code] : [])
+  ]
+    .filter(Boolean)
+    .some((val) => String(val).toLowerCase().includes(q));
+}
+
 export default function AdminDirectoryScreen() {
   const { showToast } = useToast();
   const [exportingKey, setExportingKey] = useState(null);
   const [selectedSchool, setSelectedSchool] = useState(null);
+  const [selectedCategoryId, setSelectedCategoryId] = useState("all");
   const [kpiFilter, setKpiFilter] = useState("all");
   const [searchText, setSearchText] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -120,6 +147,11 @@ export default function AdminDirectoryScreen() {
     };
   }, [showToast]);
 
+  const selectedCategoryMeta = useMemo(
+    () => ALL_18_CATEGORIES.find((cat) => cat.id === selectedCategoryId) || null,
+    [selectedCategoryId]
+  );
+
   const globalStudentSearchQuery = useQuery({
     queryKey: ["admin", "students", "quick-search", debouncedSearch],
     queryFn: () =>
@@ -128,7 +160,7 @@ export default function AdminDirectoryScreen() {
         limit: 40,
         search: debouncedSearch
       }),
-    enabled: !selectedSchool && debouncedSearch.length > 0,
+    enabled: !selectedSchool && selectedCategoryId === "all" && debouncedSearch.length > 0,
     placeholderData: (prev) => prev
   });
 
@@ -139,6 +171,13 @@ export default function AdminDirectoryScreen() {
     placeholderData: (prev) => prev
   });
 
+  const categoryStudentsQuery = useQuery({
+    queryKey: ["admin", "category-students", selectedCategoryId],
+    queryFn: () => listAllAdminFilteredStudents({ categoryId: selectedCategoryId }),
+    enabled: !selectedSchool && selectedCategoryId !== "all",
+    placeholderData: (prev) => prev
+  });
+
   const kpiFilteredStudentsQuery = useQuery({
     queryKey: ["admin", "kpi-students", kpiFilter],
     queryFn: () =>
@@ -146,7 +185,7 @@ export default function AdminDirectoryScreen() {
         status: kpiFilter === "changed" ? "all" : kpiFilter,
         changedOnly: kpiFilter === "changed"
       }),
-    enabled: !selectedSchool && kpiFilter !== "all",
+    enabled: !selectedSchool && selectedCategoryId === "all" && kpiFilter !== "all",
     placeholderData: (prev) => prev
   });
 
@@ -159,12 +198,38 @@ export default function AdminDirectoryScreen() {
     [schoolsQuery.data]
   );
 
-  const overview = {
-    totalStudents: overviewQuery.data?.totalStudents || 0,
-    confirmed: overviewQuery.data?.confirmed || 0,
-    rejected: overviewQuery.data?.rejected || 0,
-    changed: overviewQuery.data?.changed ?? changedFallback
-  };
+  const allCategoryStudents = useMemo(
+    () => [...(categoryStudentsQuery.data || [])].sort(sortByNameAsc),
+    [categoryStudentsQuery.data]
+  );
+
+  const categoryStats = useMemo(() => {
+    let confirmed = 0;
+    let rejected = 0;
+    let changed = 0;
+    for (const st of allCategoryStudents) {
+      if (st.status === "confirmed") confirmed += 1;
+      else if (st.status === "rejected") rejected += 1;
+      if (hasStudentChanges(st)) changed += 1;
+    }
+    return {
+      totalStudents: allCategoryStudents.length,
+      confirmed,
+      rejected,
+      changed
+    };
+  }, [allCategoryStudents]);
+
+  const isGlobalCategoryActive = !selectedSchool && selectedCategoryId !== "all";
+
+  const overview = isGlobalCategoryActive
+    ? categoryStats
+    : {
+        totalStudents: overviewQuery.data?.totalStudents || 0,
+        confirmed: overviewQuery.data?.confirmed || 0,
+        rejected: overviewQuery.data?.rejected || 0,
+        changed: overviewQuery.data?.changed ?? changedFallback
+      };
 
   const trimmedSchoolFilter = searchText.trim().toLowerCase();
 
@@ -189,36 +254,26 @@ export default function AdminDirectoryScreen() {
   );
 
   const sortedSchoolStudents = useMemo(() => {
-    const q = schoolSearchText.trim().toLowerCase();
     return allSchoolStudents.filter((st) => {
-      if (kpiFilter === "confirmed" && st.status !== "confirmed") return false;
-      if (kpiFilter === "rejected" && st.status !== "rejected") return false;
-      if (kpiFilter === "changed" && !hasStudentChanges(st)) return false;
-      if (!q) return true;
-      return [st?.name, st?.originalName, st?.studentId, st?.originalStudentId, st?.uid, String(st?.yob || "")]
-        .filter(Boolean)
-        .some((val) => String(val).toLowerCase().includes(q));
+      if (
+        selectedCategoryId !== "all" &&
+        getEffectiveCategoryInfo(st, EVENT_YEAR)?.categoryId !== selectedCategoryId
+      ) {
+        return false;
+      }
+      return matchesStudentFilter(st, schoolSearchText, kpiFilter, false);
     });
-  }, [allSchoolStudents, schoolSearchText, kpiFilter]);
+  }, [allSchoolStudents, schoolSearchText, kpiFilter, selectedCategoryId]);
+
+  const sortedCategoryStudents = useMemo(
+    () => allCategoryStudents.filter((st) => matchesStudentFilter(st, searchText, kpiFilter, true)),
+    [allCategoryStudents, searchText, kpiFilter]
+  );
 
   const sortedKpiStudents = useMemo(() => {
     const list = [...(kpiFilteredStudentsQuery.data || [])].sort(sortByNameAsc);
-    if (!trimmedSchoolFilter) return list;
-    return list.filter((st) =>
-      [
-        st?.name,
-        st?.originalName,
-        st?.studentId,
-        st?.originalStudentId,
-        st?.uid,
-        st?.school?.name,
-        st?.school?.code,
-        String(st?.yob || "")
-      ]
-        .filter(Boolean)
-        .some((val) => String(val).toLowerCase().includes(trimmedSchoolFilter))
-    );
-  }, [kpiFilteredStudentsQuery.data, trimmedSchoolFilter]);
+    return list.filter((st) => matchesStudentFilter(st, searchText, "all", true));
+  }, [kpiFilteredStudentsQuery.data, searchText]);
 
   const globalSearchResults = useMemo(
     () => [...(globalStudentSearchQuery.data?.students || [])].sort(sortByNameAsc),
@@ -227,23 +282,33 @@ export default function AdminDirectoryScreen() {
 
   const refreshing = selectedSchool
     ? schoolStudentsQuery.isFetching && !schoolStudentsQuery.isLoading
-    : kpiFilter !== "all"
-      ? kpiFilteredStudentsQuery.isFetching && !kpiFilteredStudentsQuery.isLoading
-      : (overviewQuery.isFetching || schoolsQuery.isFetching) &&
-        !overviewQuery.isLoading &&
-        !schoolsQuery.isLoading;
+    : selectedCategoryId !== "all"
+      ? categoryStudentsQuery.isFetching && !categoryStudentsQuery.isLoading
+      : kpiFilter !== "all"
+        ? kpiFilteredStudentsQuery.isFetching && !kpiFilteredStudentsQuery.isLoading
+        : (overviewQuery.isFetching || schoolsQuery.isFetching) &&
+          !overviewQuery.isLoading &&
+          !schoolsQuery.isLoading;
 
   const isExporting = Boolean(exportingKey);
+  const categoryPrefix = selectedCategoryMeta ? `${selectedCategoryMeta.code} ` : "";
   const activeExportLabel =
     kpiFilter === "confirmed"
-      ? "Export Confirmed"
+      ? `Export ${categoryPrefix}Confirmed`
       : kpiFilter === "rejected"
-        ? "Export Rejected"
+        ? `Export ${categoryPrefix}Rejected`
         : kpiFilter === "changed"
-          ? "Export Changed"
-          : "Export Excel";
+          ? `Export ${categoryPrefix}Changed`
+          : selectedCategoryMeta
+            ? `Export ${selectedCategoryMeta.code}`
+            : "Export Excel";
 
-  async function handleExportExcel(exportFilter = kpiFilter, exportSchool = selectedSchool, triggerKey = "main") {
+  async function handleExportExcel(
+    exportFilter = kpiFilter,
+    exportSchool = selectedSchool,
+    triggerKey = "main",
+    exportCategoryId = selectedCategoryId
+  ) {
     if (Platform.OS !== "web") {
       showToast("Excel export download is supported in mobile web browser.", "info");
       return;
@@ -253,7 +318,8 @@ export default function AdminDirectoryScreen() {
     try {
       const { blob, fileName } = await downloadConfirmedRejectedExcel({
         filter: exportFilter,
-        schoolId: exportSchool?.id || null
+        schoolId: exportSchool?.id || null,
+        categoryId: exportCategoryId
       });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -320,6 +386,15 @@ export default function AdminDirectoryScreen() {
     setKpiFilter((prev) => (nextKey === "all" || prev === nextKey ? "all" : nextKey));
   }
 
+  function handleSelectCategory(catId) {
+    setSelectedCategoryId((prev) => (catId === "all" || prev === catId ? "all" : catId));
+  }
+
+  const displayedFlatStudents = isGlobalCategoryActive ? sortedCategoryStudents : sortedKpiStudents;
+  const isFlatStudentsLoading = isGlobalCategoryActive
+    ? categoryStudentsQuery.isLoading
+    : kpiFilteredStudentsQuery.isLoading;
+
   return (
     <>
       <ScrollView
@@ -333,6 +408,8 @@ export default function AdminDirectoryScreen() {
               schoolsQuery.refetch();
               if (selectedSchool) {
                 schoolStudentsQuery.refetch();
+              } else if (selectedCategoryId !== "all") {
+                categoryStudentsQuery.refetch();
               } else if (kpiFilter !== "all") {
                 kpiFilteredStudentsQuery.refetch();
               }
@@ -352,7 +429,9 @@ export default function AdminDirectoryScreen() {
               exporting={exportingKey === "card-all"}
               disabled={isExporting}
               onPress={() => handleToggleKpiFilter("all")}
-              onExport={() => handleExportExcel("all", selectedSchool, "card-all")}
+              onExport={() =>
+                handleExportExcel("all", selectedSchool, "card-all", selectedCategoryId)
+              }
             />
             <KpiStatCard
               label="Confirmed"
@@ -363,7 +442,9 @@ export default function AdminDirectoryScreen() {
               exporting={exportingKey === "card-confirmed"}
               disabled={isExporting}
               onPress={() => handleToggleKpiFilter("confirmed")}
-              onExport={() => handleExportExcel("confirmed", selectedSchool, "card-confirmed")}
+              onExport={() =>
+                handleExportExcel("confirmed", selectedSchool, "card-confirmed", selectedCategoryId)
+              }
             />
           </View>
 
@@ -377,7 +458,9 @@ export default function AdminDirectoryScreen() {
               exporting={exportingKey === "card-rejected"}
               disabled={isExporting}
               onPress={() => handleToggleKpiFilter("rejected")}
-              onExport={() => handleExportExcel("rejected", selectedSchool, "card-rejected")}
+              onExport={() =>
+                handleExportExcel("rejected", selectedSchool, "card-rejected", selectedCategoryId)
+              }
             />
             <KpiStatCard
               label="Changed"
@@ -388,10 +471,17 @@ export default function AdminDirectoryScreen() {
               exporting={exportingKey === "card-changed"}
               disabled={isExporting}
               onPress={() => handleToggleKpiFilter("changed")}
-              onExport={() => handleExportExcel("changed", selectedSchool, "card-changed")}
+              onExport={() =>
+                handleExportExcel("changed", selectedSchool, "card-changed", selectedCategoryId)
+              }
             />
           </View>
         </View>
+
+        <CategoryFilterBar
+          selectedCategoryId={selectedCategoryId}
+          onSelect={handleSelectCategory}
+        />
 
         {selectedSchool ? (
           <View style={styles.sectionBlock}>
@@ -507,9 +597,13 @@ export default function AdminDirectoryScreen() {
                 <Text style={styles.emptyText}>
                   {schoolSearchText.trim()
                     ? `No students match “${schoolSearchText.trim()}”.`
-                    : kpiFilter !== "all"
-                      ? `No ${kpiFilter} students in this school.`
-                      : "No students registered in this school."}
+                    : selectedCategoryMeta && kpiFilter !== "all"
+                      ? `No ${kpiFilter} students in ${selectedCategoryMeta.code} for this school.`
+                      : selectedCategoryMeta
+                        ? `No ${selectedCategoryMeta.code} students in this school.`
+                        : kpiFilter !== "all"
+                          ? `No ${kpiFilter} students in this school.`
+                          : "No students registered in this school."}
                 </Text>
               </View>
             ) : (
@@ -526,12 +620,15 @@ export default function AdminDirectoryScreen() {
               </View>
             )}
           </View>
-        ) : kpiFilter !== "all" ? (
+        ) : isGlobalCategoryActive || kpiFilter !== "all" ? (
           <View style={styles.sectionBlock}>
             <View style={styles.schoolNavHeader}>
               <Pressable
                 style={styles.backBtn}
-                onPress={() => setKpiFilter("all")}
+                onPress={() => {
+                  setSelectedCategoryId("all");
+                  setKpiFilter("all");
+                }}
                 accessibilityLabel="Back to Schools"
               >
                 <Ionicons name="arrow-back" size={16} color={COLORS.primary} />
@@ -544,7 +641,9 @@ export default function AdminDirectoryScreen() {
                   pressed && styles.exportBtnPressed,
                   isExporting && styles.exportBtnDisabled
                 ]}
-                onPress={() => handleExportExcel(kpiFilter, selectedSchool, "main")}
+                onPress={() =>
+                  handleExportExcel(kpiFilter, selectedSchool, "main", selectedCategoryId)
+                }
                 disabled={isExporting}
               >
                 {isExporting ? (
@@ -564,7 +663,11 @@ export default function AdminDirectoryScreen() {
                 style={styles.searchInput}
                 value={searchText}
                 onChangeText={setSearchText}
-                placeholder={`Search ${kpiFilter} student name, Bib no. or school...`}
+                placeholder={
+                  selectedCategoryMeta
+                    ? `Search ${selectedCategoryMeta.code} student name, Bib no. or school...`
+                    : `Search ${kpiFilter} student name, Bib no. or school...`
+                }
                 placeholderTextColor={COLORS.textMuted}
                 autoCorrect={false}
               />
@@ -579,32 +682,72 @@ export default function AdminDirectoryScreen() {
               ) : null}
             </View>
 
+            {isGlobalCategoryActive ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterPillsRow}
+              >
+                {[
+                  { key: "all", label: `All (${categoryStats.totalStudents})` },
+                  { key: "confirmed", label: `Confirmed (${categoryStats.confirmed})` },
+                  { key: "rejected", label: `Rejected (${categoryStats.rejected})` },
+                  { key: "changed", label: `Changed (${categoryStats.changed})` }
+                ].map((tab) => (
+                  <Pressable
+                    key={tab.key}
+                    style={[
+                      styles.filterPill,
+                      kpiFilter === tab.key && styles.filterPillActive
+                    ]}
+                    onPress={() => setKpiFilter(tab.key)}
+                  >
+                    <Text
+                      style={[
+                        styles.filterPillText,
+                        kpiFilter === tab.key && styles.filterPillTextActive
+                      ]}
+                    >
+                      {tab.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
+
             <Text style={styles.sectionTitle}>
+              {selectedCategoryMeta ? `${selectedCategoryMeta.code} • ` : ""}
               {kpiFilter === "confirmed"
                 ? "Confirmed"
                 : kpiFilter === "rejected"
                   ? "Rejected"
-                  : "Changed"}{" "}
-              Athletes ({kpiFilteredStudentsQuery.isLoading ? "..." : sortedKpiStudents.length}) • A–Z
+                  : kpiFilter === "changed"
+                    ? "Changed"
+                    : "All"}{" "}
+              Athletes ({isFlatStudentsLoading ? "..." : displayedFlatStudents.length}) • A–Z
             </Text>
 
-            {kpiFilteredStudentsQuery.isLoading ? (
+            {isFlatStudentsLoading ? (
               <View style={styles.emptyBox}>
                 <ActivityIndicator color={COLORS.primary} />
-                <Text style={styles.emptyText}>Loading {kpiFilter} athletes...</Text>
+                <Text style={styles.emptyText}>
+                  Loading {selectedCategoryMeta ? `${selectedCategoryMeta.code} ` : ""}athletes...
+                </Text>
               </View>
-            ) : sortedKpiStudents.length === 0 ? (
+            ) : displayedFlatStudents.length === 0 ? (
               <View style={styles.emptyBox}>
                 <Ionicons name="people-outline" size={24} color={COLORS.textMuted} />
                 <Text style={styles.emptyText}>
                   {trimmedSchoolFilter
-                    ? `No ${kpiFilter} athletes match “${searchText.trim()}”.`
-                    : `No ${kpiFilter} athletes found.`}
+                    ? `No matching athletes for “${searchText.trim()}”.`
+                    : `No ${kpiFilter !== "all" ? `${kpiFilter} ` : ""}athletes found${
+                        selectedCategoryMeta ? ` in ${selectedCategoryMeta.code}` : ""
+                      }.`}
                 </Text>
               </View>
             ) : (
               <View style={styles.listGap}>
-                {sortedKpiStudents.map((item, idx) => (
+                {displayedFlatStudents.map((item, idx) => (
                   <AdminStudentDetailCard
                     key={item.uid}
                     item={item}
@@ -834,6 +977,62 @@ export default function AdminDirectoryScreen() {
         </View>
       </Modal>
     </>
+  );
+}
+
+function CategoryFilterBar({ selectedCategoryId, onSelect }) {
+  return (
+    <View style={styles.categoryFilterWrap}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.categoryFilterRow}
+      >
+        <Pressable
+          style={[
+            styles.categoryChip,
+            selectedCategoryId === "all" && styles.categoryChipActiveAll
+          ]}
+          onPress={() => onSelect("all")}
+        >
+          <Text
+            style={[
+              styles.categoryChipText,
+              selectedCategoryId === "all" && styles.categoryChipTextActiveAll
+            ]}
+          >
+            All Categories
+          </Text>
+        </Pressable>
+
+        {ALL_18_CATEGORIES.map((cat) => {
+          const isActive = selectedCategoryId === cat.id;
+          const isGirl = cat.gender === "Girl";
+          return (
+            <Pressable
+              key={cat.id}
+              style={[
+                styles.categoryChip,
+                isGirl ? styles.categoryChipGirl : styles.categoryChipBoy,
+                isActive &&
+                  (isGirl ? styles.categoryChipActiveGirl : styles.categoryChipActiveBoy)
+              ]}
+              onPress={() => onSelect(cat.id)}
+            >
+              <Text
+                style={[
+                  styles.categoryChipText,
+                  isGirl ? styles.categoryChipTextGirl : styles.categoryChipTextBoy,
+                  isActive && styles.categoryChipTextActive
+                ]}
+              >
+                {cat.code}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
   );
 }
 
@@ -1472,5 +1671,60 @@ const styles = StyleSheet.create({
     color: "#e2e8f0",
     textAlign: "center",
     lineHeight: 20
+  },
+  categoryFilterWrap: {
+    marginTop: -4,
+    marginBottom: -4
+  },
+  categoryFilterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingVertical: 2
+  },
+  categoryChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    backgroundColor: COLORS.surface
+  },
+  categoryChipGirl: {
+    borderColor: "#fbcfe8",
+    backgroundColor: "#fdf2f8"
+  },
+  categoryChipBoy: {
+    borderColor: "#bfdbfe",
+    backgroundColor: "#eff6ff"
+  },
+  categoryChipActiveAll: {
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primary
+  },
+  categoryChipActiveGirl: {
+    borderColor: "#be185d",
+    backgroundColor: "#be185d"
+  },
+  categoryChipActiveBoy: {
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primary
+  },
+  categoryChipText: {
+    fontSize: 12,
+    fontFamily: FONTS.bold,
+    color: COLORS.textSecondary
+  },
+  categoryChipTextGirl: {
+    color: "#9d174d"
+  },
+  categoryChipTextBoy: {
+    color: "#1d4ed8"
+  },
+  categoryChipTextActiveAll: {
+    color: COLORS.surface
+  },
+  categoryChipTextActive: {
+    color: COLORS.surface
   }
 });
