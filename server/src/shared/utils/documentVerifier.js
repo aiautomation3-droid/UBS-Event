@@ -236,7 +236,7 @@ export function matchNameAgainstOcrText(rawText, candidateNames = []) {
         const sim = computeTokenSimilarity(targetWord, ocrWord);
         if (sim > bestWordScore) bestWordScore = sim;
       }
-      if (bestWordScore >= 72) {
+      if (bestWordScore >= 68) {
         matchedTokens += 1;
       }
       tokenScoreSum += bestWordScore;
@@ -265,8 +265,23 @@ export function matchNameAgainstOcrText(rawText, candidateNames = []) {
       }
     }
 
+    // Also handle Indian Aadhaar/ID format (First Middle Last) matching First + Last names
+    if (targetTokens.length === 2 && allOcrWords.length >= 3) {
+      for (let i = 0; i <= allOcrWords.length - 3; i += 1) {
+        const skippedMiddlePhrase = `${allOcrWords[i]} ${allOcrWords[i + 2]}`;
+        const sim = computePhraseSimilarity(candidate, skippedMiddlePhrase);
+        if (sim > bestPhraseScore) {
+          bestPhraseScore = sim;
+          bestMatchedLine = `${allOcrWords[i]} ${allOcrWords[i + 1]} ${allOcrWords[i + 2]}`;
+        }
+      }
+    }
+
     const requiredTokens = targetTokens.length >= 2 ? 2 : 1;
-    const isMatched = matchedTokens >= requiredTokens || bestPhraseScore >= 72;
+    const isMatched =
+      matchedTokens >= requiredTokens ||
+      bestPhraseScore >= 72 ||
+      (targetTokens.length >= 2 && matchedTokens >= 1 && avgTokenScore >= 78);
     const score = Math.max(bestPhraseScore, avgTokenScore);
 
     if (

@@ -311,7 +311,7 @@ export async function updateTeacherStudent({ schoolId, userId, uid, payload = {}
         const absPath = path.resolve(env.uploadDir, item.doc.storedPath);
         if (absPath.startsWith(path.resolve(env.uploadDir))) {
           try {
-            const decryptedBuffer = await readDecryptedDocument(absPath);
+            const decryptedBuffer = await readDecryptedDocument(absPath, item.doc.storedPath);
             const realType = detectRealFileType(decryptedBuffer);
             if (realType) {
               const freshVer = await verifyDocumentAgainstStudent({
