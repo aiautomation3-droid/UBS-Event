@@ -6,9 +6,7 @@ import {
   ATTENDANCE_VALUES,
   EVENT_YEAR,
   GENDERS,
-  MAX_EVENT_AGE,
   MAX_YOB,
-  MIN_EVENT_AGE,
   MIN_YOB,
   STUDENT_STATUSES
 } from "../../config/eventRules.js";
@@ -17,7 +15,8 @@ import {
   generateStudentId,
   getAgeFromYob,
   getCategoryInfo,
-  getCounterKey
+  getCounterKey,
+  resolveEffectiveCategoryInfo
 } from "../../shared/utils/categoryHelper.js";
 import { classifyNameChange } from "../../shared/utils/levenshtein.js";
 import { verifyDocumentAgainstStudent } from "../../shared/utils/documentVerifier.js";
@@ -41,22 +40,20 @@ export function applyCategoryFilter(filter, categoryId) {
     throw ApiError.badRequest(`Invalid category filter: ${categoryId}`);
   }
   const csvCode = `${bracket.gender === "Girl" ? "G" : "B"}${String(bracket.bracketKey).padStart(2, "0")}`;
-  const minValidYob = EVENT_YEAR - MAX_EVENT_AGE;
-  const maxValidYob = EVENT_YEAR - MIN_EVENT_AGE;
   const yobRange = {
     $gte: EVENT_YEAR - bracket.maxAge,
     $lte: EVENT_YEAR - bracket.minAge
   };
 
-  filter.gender = bracket.gender;
   filter.$and = [
     ...(filter.$and || []),
     {
       $or: [
-        { yob: yobRange },
+        { csvCategory: csvCode },
         {
-          csvCategory: csvCode,
-          $or: [{ yob: { $lt: minValidYob } }, { yob: { $gt: maxValidYob } }]
+          csvCategory: { $in: [null, ""] },
+          gender: bracket.gender,
+          yob: yobRange
         }
       ]
     }
@@ -81,7 +78,7 @@ function sanitizeDocMeta(doc, uid, docType, docUrlBase = "/api/teacher/students"
 
 export function formatStudentResponse(doc, { docUrlBase = "/api/teacher/students" } = {}) {
   const s = typeof doc.toObject === "function" ? doc.toObject() : doc;
-  const category = getCategoryInfo(s.gender, s.yob, EVENT_YEAR);
+  const category = resolveEffectiveCategoryInfo(s, EVENT_YEAR);
   const populatedSchool =
     s.schoolId && typeof s.schoolId === "object" && s.schoolId._id
       ? {

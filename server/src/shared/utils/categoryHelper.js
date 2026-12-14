@@ -79,12 +79,13 @@ export function parseCsvCategory(csvCategory) {
 }
 
 /**
- * Resolves a student's category from gender/YOB, falling back to csvCategory when YOB is out of range.
+ * Resolves a student's category, pinning CSV-imported athletes to their csvCategory
+ * so YOB/name edits do not shift them out of their assigned 33-athlete category.
  */
 export function resolveEffectiveCategoryInfo(student, eventYear = EVENT_YEAR) {
-  const byYob = getCategoryInfo(student?.gender, student?.yob, eventYear);
-  if (byYob.valid) return byYob;
-  return parseCsvCategory(student?.csvCategory) || byYob;
+  const fromCsv = parseCsvCategory(student?.csvCategory);
+  if (fromCsv) return fromCsv;
+  return getCategoryInfo(student?.gender, student?.yob, eventYear);
 }
 
 /**

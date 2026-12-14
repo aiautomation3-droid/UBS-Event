@@ -1,6 +1,6 @@
 import { format as formatCsv } from "fast-csv";
 import { EVENT_YEAR } from "../../config/eventRules.js";
-import { getCategoryInfo } from "../../shared/utils/categoryHelper.js";
+import { resolveEffectiveCategoryInfo } from "../../shared/utils/categoryHelper.js";
 import { Student } from "../students/student.model.js";
 import { buildAdminStudentFilter } from "../students/student.service.js";
 
@@ -23,7 +23,7 @@ export async function streamStudentsCsv(res, queryParams = {}) {
     .cursor();
 
   for await (const s of cursor) {
-    const cat = getCategoryInfo(s.gender, s.yob, EVENT_YEAR);
+    const cat = resolveEffectiveCategoryInfo(s, EVENT_YEAR);
     const reason =
       s.status === "rejected" ? s.rejectReason : s.status === "absent" ? s.absentReason : "";
 

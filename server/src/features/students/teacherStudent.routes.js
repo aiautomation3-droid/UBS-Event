@@ -3,6 +3,7 @@ import { ROLES } from "../../config/eventRules.js";
 import { authenticate } from "../../shared/middleware/authenticate.js";
 import { authorize } from "../../shared/middleware/authorize.js";
 import { documentUpload } from "../../shared/middleware/upload.js";
+import { ApiError } from "../../shared/utils/apiError.js";
 import { resolveTeacherSchoolId } from "../schools/school.service.js";
 import * as studentService from "./student.service.js";
 
@@ -25,21 +26,12 @@ router.get("/", async (req, res, next) => {
   }
 });
 
-router.post("/", async (req, res, next) => {
-  try {
-    const schoolId = await resolveTeacherSchoolId(
-      req.user,
-      req.body?.schoolId || req.query.schoolId
-    );
-    const data = await studentService.createWalkInStudent({
-      schoolId,
-      userId: req.user.id,
-      payload: req.body
-    });
-    res.status(201).json({ success: true, data });
-  } catch (error) {
-    next(error);
-  }
+router.post("/", (_req, _res, next) => {
+  next(
+    ApiError.forbidden(
+      "Adding new athletes is closed. Please verify existing athletes from your school's final list."
+    )
+  );
 });
 
 router.put("/:uid", async (req, res, next) => {

@@ -89,9 +89,9 @@ export function parseCsvCategory(csvCategory) {
 }
 
 export function getEffectiveCategoryInfo(student, eventYear = EVENT_YEAR) {
-  const byYob = getCategoryInfo(student?.gender, student?.yob, eventYear);
-  if (byYob.valid) return byYob;
-  return parseCsvCategory(student?.csvCategory) || byYob;
+  const fromCsv = parseCsvCategory(student?.csvCategory);
+  if (fromCsv) return fromCsv;
+  return getCategoryInfo(student?.gender, student?.yob, eventYear);
 }
 
 export function generateStudentId(gender, yob, seqNum = 1, eventYear = EVENT_YEAR) {

@@ -2,7 +2,7 @@ import ExcelJS from "exceljs";
 import mongoose from "mongoose";
 import { env } from "../../config/env.js";
 import { ALL_18_CATEGORIES, EVENT_YEAR } from "../../config/eventRules.js";
-import { getCategoryInfo } from "../../shared/utils/categoryHelper.js";
+import { resolveEffectiveCategoryInfo } from "../../shared/utils/categoryHelper.js";
 import { School } from "../schools/school.model.js";
 import { Student } from "../students/student.model.js";
 import { applyCategoryFilter } from "../students/student.service.js";
@@ -249,7 +249,7 @@ export async function streamConfirmedAndRejectedExcel(
   decorated.forEach((entry, index) => {
     const { student: s, changesSummary, rowStatus } = entry;
     const isRejected = rowStatus === "Rejected";
-    const cat = getCategoryInfo(s.gender, s.yob, EVENT_YEAR);
+    const cat = resolveEffectiveCategoryInfo(s, EVENT_YEAR);
     const hasAadhaar = Boolean(s.aadhaarDoc?.storedPath);
     const hasIdCard = Boolean(s.idCardDoc?.storedPath);
 
