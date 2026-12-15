@@ -30,3 +30,39 @@ export const documentUpload = multer({
     fileSize: 5 * 1024 * 1024 // 5 MB max
   }
 });
+
+const EXCEL_MIME_TYPES = new Set([
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "text/csv",
+  "application/csv",
+  "application/vnd.ms-excel",
+  "text/plain"
+]);
+
+const EXCEL_EXTENSIONS = new Set([".xlsx", ".csv"]);
+
+function excelFileFilter(_req, file, cb) {
+  const ext = path.extname(file.originalname || "").toLowerCase();
+  if (ext === ".xls") {
+    return cb(
+      ApiError.badRequest(
+        "Legacy .xls format is not supported. Please save your spreadsheet as .xlsx or .csv."
+      )
+    );
+  }
+  if (!EXCEL_EXTENSIONS.has(ext) && !EXCEL_MIME_TYPES.has(file.mimetype)) {
+    return cb(ApiError.badRequest("Only .xlsx or .csv spreadsheet files are allowed"));
+  }
+  return cb(null, true);
+}
+
+/**
+ * Keeps uploaded Excel/CSV files in memory for validation and bulk student creation.
+ */
+export const excelUpload = multer({
+  storage: multer.memoryStorage(),
+  fileFilter: excelFileFilter,
+  limits: {
+    fileSize: 10 * 1024 * 1024 // 10 MB max
+  }
+});

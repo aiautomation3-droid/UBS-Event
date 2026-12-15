@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { axiosClient } from "../../../shared/api/axiosClient.js";
 import { fetchProtectedDocumentPreview } from "../../../shared/utils/docPreview.js";
 
@@ -100,6 +101,52 @@ export async function listAllAdminFilteredStudents({
 export async function createAdminStudent(payload) {
   const res = await axiosClient.post("/admin/students", payload);
   return res.data.data.student;
+}
+
+export async function downloadBulkStudentsTemplate() {
+  const res = await axiosClient.get("/admin/students/bulk-template", {
+    responseType: "blob"
+  });
+  return {
+    blob:
+      res.data instanceof Blob
+        ? res.data
+        : new Blob([res.data], {
+            type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          }),
+    fileName: "bulk_students_template.xlsx"
+  };
+}
+
+export async function bulkImportAdminStudents({ asset, schoolId = "" }) {
+  const form = new FormData();
+  if (schoolId) {
+    form.append("schoolId", schoolId);
+  }
+
+  if (Platform.OS === "web") {
+    if (asset.file) {
+      form.append("file", asset.file);
+    } else {
+      const fileResp = await fetch(asset.uri);
+      const blob = await fileResp.blob();
+      const fileName = asset.name || `students-${Date.now()}.xlsx`;
+      form.append("file", blob, fileName);
+    }
+  } else {
+    form.append("file", {
+      uri: asset.uri,
+      name: asset.name || `students-${Date.now()}.xlsx`,
+      type:
+        asset.mimeType ||
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    });
+  }
+
+  const res = await axiosClient.post("/admin/students/bulk-import", form, {
+    headers: { "Content-Type": "multipart/form-data" }
+  });
+  return res.data.data;
 }
 
 export async function updateAdminStudent(uid, payload) {

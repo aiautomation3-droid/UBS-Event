@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/context/AuthContext.jsx";
 import {
   applySchoolSpelling,
+  bulkImportAdminStudents,
   createAdminSchool,
   createAdminStudent,
   createSchoolTeacher,
@@ -34,6 +35,16 @@ export function useCreateAdminStudent() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createAdminStudent,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin"] });
+    }
+  });
+}
+
+export function useBulkImportAdminStudents() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: bulkImportAdminStudents,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin"] });
     }

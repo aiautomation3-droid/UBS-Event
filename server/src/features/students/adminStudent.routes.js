@@ -2,6 +2,9 @@ import { Router } from "express";
 import { ROLES } from "../../config/eventRules.js";
 import { authenticate } from "../../shared/middleware/authenticate.js";
 import { authorize } from "../../shared/middleware/authorize.js";
+import { excelUpload } from "../../shared/middleware/upload.js";
+import { ApiError } from "../../shared/utils/apiError.js";
+import * as bulkImportService from "./bulkImport.service.js";
 import * as studentService from "./student.service.js";
 
 const router = Router();
@@ -87,6 +90,40 @@ router.get("/students", async (req, res, next) => {
       changedOnly: changedOnly === "true" || changedOnly === true
     });
     res.status(200).json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/students/bulk-template", async (_req, res, next) => {
+  try {
+    const buffer = await bulkImportService.generateBulkTemplateWorkbook();
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    res.setHeader(
+      "Content-Disposition",
+      'attachment; filename="bulk_students_template.xlsx"'
+    );
+    res.status(200).send(Buffer.from(buffer));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/students/bulk-import", excelUpload.single("file"), async (req, res, next) => {
+  try {
+    if (!req.file) {
+      throw ApiError.badRequest("Please select an Excel (.xlsx) or CSV file to upload.");
+    }
+    const result = await bulkImportService.bulkImportStudentsFromBuffer({
+      buffer: req.file.buffer,
+      originalName: req.file.originalname,
+      userId: req.user.id,
+      fallbackSchoolId: req.body?.schoolId || null
+    });
+    res.status(201).json({ success: true, data: result });
   } catch (error) {
     next(error);
   }

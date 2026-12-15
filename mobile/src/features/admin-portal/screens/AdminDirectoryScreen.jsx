@@ -30,12 +30,12 @@ import {
   listAllAdminFilteredStudents,
   listAllAdminSchoolStudents
 } from "../api/adminApi.js";
-import AddStudentModal from "../components/AddStudentModal.jsx";
+import BulkUploadStudentsModal from "../components/BulkUploadStudentsModal.jsx";
 import EditAdminStudentModal from "../components/EditAdminStudentModal.jsx";
 import {
   useAdminOverview,
   useAdminSchools,
-  useCreateAdminStudent,
+  useBulkImportAdminStudents,
   useDeleteAdminStudent,
   useUpdateAdminStudent
 } from "../hooks/useAdminOverview.js";
@@ -98,7 +98,7 @@ export default function AdminDirectoryScreen() {
 
   const overviewQuery = useAdminOverview();
   const { schoolsQuery } = useAdminSchools({});
-  const createStudentMutation = useCreateAdminStudent();
+  const bulkImportMutation = useBulkImportAdminStudents();
   const updateStudentMutation = useUpdateAdminStudent();
   const deleteStudentMutation = useDeleteAdminStudent();
 
@@ -174,11 +174,6 @@ export default function AdminDirectoryScreen() {
       })),
     [schoolsQuery.data]
   );
-
-  const addInitialGender = selectedCategoryMeta?.gender || "Girl";
-  const addInitialYob = selectedCategoryMeta
-    ? String(EVENT_YEAR - Number(selectedCategoryMeta.bracketKey))
-    : "2014";
 
   const globalStudentSearchQuery = useQuery({
     queryKey: ["admin", "students", "quick-search", debouncedSearch],
@@ -1039,14 +1034,11 @@ export default function AdminDirectoryScreen() {
         </View>
       </Modal>
 
-      <AddStudentModal
+      <BulkUploadStudentsModal
         visible={addModalVisible}
-        schools={schoolsForModal}
         initialSchoolId={selectedSchool?.id || null}
-        initialGender={addInitialGender}
-        initialYob={addInitialYob}
         onClose={() => setAddModalVisible(false)}
-        createStudentMutation={createStudentMutation}
+        bulkImportMutation={bulkImportMutation}
       />
 
       <EditAdminStudentModal
@@ -1114,10 +1106,10 @@ function AddStudentActionButton({ onPress }) {
     <Pressable
       style={({ pressed }) => [styles.addStudentBtn, pressed && styles.addStudentBtnPressed]}
       onPress={onPress}
-      accessibilityLabel="Add Student"
+      accessibilityLabel="Upload Students Excel"
     >
-      <Ionicons name="person-add-outline" size={15} color={COLORS.primary} />
-      <Text style={styles.addStudentBtnText}>Add Student</Text>
+      <Ionicons name="cloud-upload-outline" size={15} color={COLORS.primary} />
+      <Text style={styles.addStudentBtnText}>Upload Excel</Text>
     </Pressable>
   );
 }
