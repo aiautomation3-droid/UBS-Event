@@ -30,7 +30,15 @@ import {
   listAllAdminFilteredStudents,
   listAllAdminSchoolStudents
 } from "../api/adminApi.js";
-import { useAdminOverview, useAdminSchools } from "../hooks/useAdminOverview.js";
+import AddStudentModal from "../components/AddStudentModal.jsx";
+import EditAdminStudentModal from "../components/EditAdminStudentModal.jsx";
+import {
+  useAdminOverview,
+  useAdminSchools,
+  useCreateAdminStudent,
+  useDeleteAdminStudent,
+  useUpdateAdminStudent
+} from "../hooks/useAdminOverview.js";
 
 function sortByNameAsc(a, b) {
   return String(a?.name || "").localeCompare(String(b?.name || ""), undefined, {
@@ -84,9 +92,15 @@ export default function AdminDirectoryScreen() {
   const [schoolSearchText, setSchoolSearchText] = useState("");
   const [loadingDocKey, setLoadingDocKey] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null);
+  const [addModalVisible, setAddModalVisible] = useState(false);
+  const [editingStudent, setEditingStudent] = useState(null);
+  const [deletingStudent, setDeletingStudent] = useState(null);
 
   const overviewQuery = useAdminOverview();
   const { schoolsQuery } = useAdminSchools({});
+  const createStudentMutation = useCreateAdminStudent();
+  const updateStudentMutation = useUpdateAdminStudent();
+  const deleteStudentMutation = useDeleteAdminStudent();
 
   useEffect(() => {
     const trimmed = searchText.trim();
@@ -151,6 +165,20 @@ export default function AdminDirectoryScreen() {
     () => ALL_18_CATEGORIES.find((cat) => cat.id === selectedCategoryId) || null,
     [selectedCategoryId]
   );
+
+  const schoolsForModal = useMemo(
+    () =>
+      (schoolsQuery.data || []).map((sc) => ({
+        ...sc,
+        studentCount: sc?.stats?.total ?? sc?.studentCount ?? 0
+      })),
+    [schoolsQuery.data]
+  );
+
+  const addInitialGender = selectedCategoryMeta?.gender || "Girl";
+  const addInitialYob = selectedCategoryMeta
+    ? String(EVENT_YEAR - Number(selectedCategoryMeta.bracketKey))
+    : "2014";
 
   const globalStudentSearchQuery = useQuery({
     queryKey: ["admin", "students", "quick-search", debouncedSearch],
@@ -341,6 +369,25 @@ export default function AdminDirectoryScreen() {
     }
   }
 
+  async function handleConfirmDeleteStudent() {
+    if (!deletingStudent) return;
+    try {
+      await deleteStudentMutation.mutateAsync(deletingStudent.uid);
+      showToast(
+        `Deleted ${deletingStudent.name} (${deletingStudent.studentId}).`,
+        "success"
+      );
+      setDeletingStudent(null);
+    } catch (err) {
+      const msg =
+        err?.response?.data?.error?.message ||
+        err?.response?.data?.message ||
+        err?.message ||
+        "Could not delete athlete";
+      showToast(msg, "error");
+    }
+  }
+
   function closePreview() {
     if (previewDoc?.revokeOnClose && previewDoc?.uri && typeof URL !== "undefined") {
       URL.revokeObjectURL(previewDoc.uri);
@@ -495,24 +542,27 @@ export default function AdminDirectoryScreen() {
                 <Text style={styles.backBtnText}>All Schools</Text>
               </Pressable>
 
-              <Pressable
-                style={({ pressed }) => [
-                  styles.exportBtn,
-                  pressed && styles.exportBtnPressed,
-                  isExporting && styles.exportBtnDisabled
-                ]}
-                onPress={() => handleExportExcel(kpiFilter, selectedSchool, "main")}
-                disabled={isExporting}
-              >
-                {isExporting ? (
-                  <ActivityIndicator size="small" color={COLORS.surface} />
-                ) : (
-                  <Ionicons name="download-outline" size={15} color={COLORS.surface} />
-                )}
-                <Text style={styles.exportBtnText}>
-                  {isExporting ? "Exporting..." : activeExportLabel}
-                </Text>
-              </Pressable>
+              <View style={styles.headerActions}>
+                <AddStudentActionButton onPress={() => setAddModalVisible(true)} />
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.exportBtn,
+                    pressed && styles.exportBtnPressed,
+                    isExporting && styles.exportBtnDisabled
+                  ]}
+                  onPress={() => handleExportExcel(kpiFilter, selectedSchool, "main")}
+                  disabled={isExporting}
+                >
+                  {isExporting ? (
+                    <ActivityIndicator size="small" color={COLORS.surface} />
+                  ) : (
+                    <Ionicons name="download-outline" size={15} color={COLORS.surface} />
+                  )}
+                  <Text style={styles.exportBtnText}>
+                    {isExporting ? "Exporting..." : activeExportLabel}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
 
             <View style={styles.selectedSchoolBanner}>
@@ -615,6 +665,8 @@ export default function AdminDirectoryScreen() {
                     index={idx + 1}
                     loadingDocKey={loadingDocKey}
                     onViewDoc={handleViewDocument}
+                    onEdit={setEditingStudent}
+                    onDelete={setDeletingStudent}
                   />
                 ))}
               </View>
@@ -635,26 +687,29 @@ export default function AdminDirectoryScreen() {
                 <Text style={styles.backBtnText}>All Schools</Text>
               </Pressable>
 
-              <Pressable
-                style={({ pressed }) => [
-                  styles.exportBtn,
-                  pressed && styles.exportBtnPressed,
-                  isExporting && styles.exportBtnDisabled
-                ]}
-                onPress={() =>
-                  handleExportExcel(kpiFilter, selectedSchool, "main", selectedCategoryId)
-                }
-                disabled={isExporting}
-              >
-                {isExporting ? (
-                  <ActivityIndicator size="small" color={COLORS.surface} />
-                ) : (
-                  <Ionicons name="download-outline" size={15} color={COLORS.surface} />
-                )}
-                <Text style={styles.exportBtnText}>
-                  {isExporting ? "Exporting..." : activeExportLabel}
-                </Text>
-              </Pressable>
+              <View style={styles.headerActions}>
+                <AddStudentActionButton onPress={() => setAddModalVisible(true)} />
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.exportBtn,
+                    pressed && styles.exportBtnPressed,
+                    isExporting && styles.exportBtnDisabled
+                  ]}
+                  onPress={() =>
+                    handleExportExcel(kpiFilter, selectedSchool, "main", selectedCategoryId)
+                  }
+                  disabled={isExporting}
+                >
+                  {isExporting ? (
+                    <ActivityIndicator size="small" color={COLORS.surface} />
+                  ) : (
+                    <Ionicons name="download-outline" size={15} color={COLORS.surface} />
+                  )}
+                  <Text style={styles.exportBtnText}>
+                    {isExporting ? "Exporting..." : activeExportLabel}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
 
             <View style={styles.searchBox}>
@@ -755,6 +810,8 @@ export default function AdminDirectoryScreen() {
                     showSchool
                     loadingDocKey={loadingDocKey}
                     onViewDoc={handleViewDocument}
+                    onEdit={setEditingStudent}
+                    onDelete={setDeletingStudent}
                   />
                 ))}
               </View>
@@ -788,24 +845,27 @@ export default function AdminDirectoryScreen() {
                 <Text style={styles.sectionTitle}>
                   Schools ({sortedSchools.length}) • A–Z
                 </Text>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.exportBtn,
-                    pressed && styles.exportBtnPressed,
-                    isExporting && styles.exportBtnDisabled
-                  ]}
-                  onPress={() => handleExportExcel(kpiFilter, selectedSchool, "main")}
-                  disabled={isExporting}
-                >
-                  {isExporting ? (
-                    <ActivityIndicator size="small" color={COLORS.surface} />
-                  ) : (
-                    <Ionicons name="download-outline" size={15} color={COLORS.surface} />
-                  )}
-                  <Text style={styles.exportBtnText}>
-                    {isExporting ? "Exporting..." : activeExportLabel}
-                  </Text>
-                </Pressable>
+                <View style={styles.headerActions}>
+                  <AddStudentActionButton onPress={() => setAddModalVisible(true)} />
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.exportBtn,
+                      pressed && styles.exportBtnPressed,
+                      isExporting && styles.exportBtnDisabled
+                    ]}
+                    onPress={() => handleExportExcel(kpiFilter, selectedSchool, "main")}
+                    disabled={isExporting}
+                  >
+                    {isExporting ? (
+                      <ActivityIndicator size="small" color={COLORS.surface} />
+                    ) : (
+                      <Ionicons name="download-outline" size={15} color={COLORS.surface} />
+                    )}
+                    <Text style={styles.exportBtnText}>
+                      {isExporting ? "Exporting..." : activeExportLabel}
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
 
               {schoolsQuery.isLoading ? (
@@ -900,6 +960,8 @@ export default function AdminDirectoryScreen() {
                         showSchool
                         loadingDocKey={loadingDocKey}
                         onViewDoc={handleViewDocument}
+                        onEdit={setEditingStudent}
+                        onDelete={setDeletingStudent}
                       />
                     ))}
                   </View>
@@ -976,7 +1038,87 @@ export default function AdminDirectoryScreen() {
           </View>
         </View>
       </Modal>
+
+      <AddStudentModal
+        visible={addModalVisible}
+        schools={schoolsForModal}
+        initialSchoolId={selectedSchool?.id || null}
+        initialGender={addInitialGender}
+        initialYob={addInitialYob}
+        onClose={() => setAddModalVisible(false)}
+        createStudentMutation={createStudentMutation}
+      />
+
+      <EditAdminStudentModal
+        visible={Boolean(editingStudent)}
+        student={editingStudent}
+        schools={schoolsForModal}
+        onClose={() => setEditingStudent(null)}
+        updateStudentMutation={updateStudentMutation}
+      />
+
+      <Modal
+        visible={Boolean(deletingStudent)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!deleteStudentMutation.isPending) setDeletingStudent(null);
+        }}
+      >
+        <View style={styles.confirmBackdrop}>
+          <View style={styles.confirmCard}>
+            <View style={styles.confirmIconWrap}>
+              <Ionicons name="trash-outline" size={24} color={COLORS.danger} />
+            </View>
+            <Text style={styles.confirmTitle}>Delete Athlete?</Text>
+            <Text style={styles.confirmMessage}>
+              Are you sure you want to delete{" "}
+              <Text style={{ fontFamily: FONTS.bold, color: COLORS.text }}>
+                {deletingStudent?.name}
+              </Text>{" "}
+              ({deletingStudent?.studentId})? This will permanently remove the record and any
+              uploaded documents.
+            </Text>
+            <View style={styles.confirmActions}>
+              <Pressable
+                style={styles.confirmCancelBtn}
+                onPress={() => setDeletingStudent(null)}
+                disabled={deleteStudentMutation.isPending}
+              >
+                <Text style={styles.confirmCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  styles.confirmDeleteBtn,
+                  deleteStudentMutation.isPending && { opacity: 0.65 }
+                ]}
+                onPress={handleConfirmDeleteStudent}
+                disabled={deleteStudentMutation.isPending}
+              >
+                {deleteStudentMutation.isPending ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <Text style={styles.confirmDeleteText}>Delete</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </>
+  );
+}
+
+function AddStudentActionButton({ onPress }) {
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.addStudentBtn, pressed && styles.addStudentBtnPressed]}
+      onPress={onPress}
+      accessibilityLabel="Add Student"
+    >
+      <Ionicons name="person-add-outline" size={15} color={COLORS.primary} />
+      <Text style={styles.addStudentBtnText}>Add Student</Text>
+    </Pressable>
   );
 }
 
@@ -1082,7 +1224,9 @@ function AdminStudentDetailCard({
   index,
   showSchool = false,
   loadingDocKey,
-  onViewDoc
+  onViewDoc,
+  onEdit,
+  onDelete
 }) {
   const hasNameChange = Boolean(item.originalName && item.originalName !== item.name);
   const hasYobChange = Boolean(item.originalYob && item.originalYob !== item.yob);
@@ -1173,54 +1317,75 @@ function AdminStudentDetailCard({
         </Text>
       ) : null}
 
-      <View style={styles.docButtonsRow}>
-        {aadhaarDoc ? (
-          <Pressable
-            style={styles.docViewBtn}
-            onPress={() => onViewDoc(item, "aadhaar")}
-            disabled={isLoadingAadhaar}
-          >
-            {isLoadingAadhaar ? (
-              <ActivityIndicator size="small" color={COLORS.primary} />
-            ) : (
-              <Ionicons name="eye-outline" size={14} color={COLORS.primary} />
-            )}
-            <Text style={styles.docViewBtnText}>
-              {isLoadingAadhaar ? "Loading..." : "View Aadhaar"}
-            </Text>
-            {aadhaarDoc.verification?.status === "matched" ? (
-              <Ionicons name="checkmark-circle" size={13} color={COLORS.success} />
-            ) : aadhaarDoc.verification?.status ? (
-              <Ionicons name="alert-circle" size={13} color={COLORS.danger} />
-            ) : null}
-          </Pressable>
-        ) : null}
+      <View style={styles.cardBottomRow}>
+        <View style={styles.docButtonsRow}>
+          {aadhaarDoc ? (
+            <Pressable
+              style={styles.docViewBtn}
+              onPress={() => onViewDoc(item, "aadhaar")}
+              disabled={isLoadingAadhaar}
+            >
+              {isLoadingAadhaar ? (
+                <ActivityIndicator size="small" color={COLORS.primary} />
+              ) : (
+                <Ionicons name="eye-outline" size={14} color={COLORS.primary} />
+              )}
+              <Text style={styles.docViewBtnText}>
+                {isLoadingAadhaar ? "Loading..." : "View Aadhaar"}
+              </Text>
+              {aadhaarDoc.verification?.status === "matched" ? (
+                <Ionicons name="checkmark-circle" size={13} color={COLORS.success} />
+              ) : aadhaarDoc.verification?.status ? (
+                <Ionicons name="alert-circle" size={13} color={COLORS.danger} />
+              ) : null}
+            </Pressable>
+          ) : null}
 
-        {idCardDoc ? (
-          <Pressable
-            style={styles.docViewBtn}
-            onPress={() => onViewDoc(item, "idCard")}
-            disabled={isLoadingIdCard}
-          >
-            {isLoadingIdCard ? (
-              <ActivityIndicator size="small" color={COLORS.primary} />
-            ) : (
-              <Ionicons name="eye-outline" size={14} color={COLORS.primary} />
-            )}
-            <Text style={styles.docViewBtnText}>
-              {isLoadingIdCard ? "Loading..." : "View ID Card"}
-            </Text>
-            {idCardDoc.verification?.status === "matched" ? (
-              <Ionicons name="checkmark-circle" size={13} color={COLORS.success} />
-            ) : idCardDoc.verification?.status ? (
-              <Ionicons name="alert-circle" size={13} color={COLORS.danger} />
-            ) : null}
-          </Pressable>
-        ) : null}
+          {idCardDoc ? (
+            <Pressable
+              style={styles.docViewBtn}
+              onPress={() => onViewDoc(item, "idCard")}
+              disabled={isLoadingIdCard}
+            >
+              {isLoadingIdCard ? (
+                <ActivityIndicator size="small" color={COLORS.primary} />
+              ) : (
+                <Ionicons name="eye-outline" size={14} color={COLORS.primary} />
+              )}
+              <Text style={styles.docViewBtnText}>
+                {isLoadingIdCard ? "Loading..." : "View ID Card"}
+              </Text>
+              {idCardDoc.verification?.status === "matched" ? (
+                <Ionicons name="checkmark-circle" size={13} color={COLORS.success} />
+              ) : idCardDoc.verification?.status ? (
+                <Ionicons name="alert-circle" size={13} color={COLORS.danger} />
+              ) : null}
+            </Pressable>
+          ) : null}
 
-        {!aadhaarDoc && !idCardDoc ? (
-          <Text style={styles.noDocText}>No Aadhaar or ID Card uploaded</Text>
-        ) : null}
+          {!aadhaarDoc && !idCardDoc ? (
+            <Text style={styles.noDocText}>No Aadhaar or ID Card uploaded</Text>
+          ) : null}
+        </View>
+
+        <View style={styles.rowActions}>
+          <Pressable
+            style={({ pressed }) => [styles.editRowBtn, pressed && { opacity: 0.8 }]}
+            onPress={() => onEdit(item)}
+            accessibilityLabel={`Edit ${item.name}`}
+          >
+            <Ionicons name="create-outline" size={14} color={COLORS.primary} />
+            <Text style={styles.editRowBtnText}>Edit</Text>
+          </Pressable>
+          <Pressable
+            style={({ pressed }) => [styles.deleteRowBtn, pressed && { opacity: 0.8 }]}
+            onPress={() => onDelete(item)}
+            accessibilityLabel={`Delete ${item.name}`}
+          >
+            <Ionicons name="trash-outline" size={14} color={COLORS.danger} />
+            <Text style={styles.deleteRowBtnText}>Delete</Text>
+          </Pressable>
+        </View>
       </View>
     </View>
   );
@@ -1317,7 +1482,34 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    flexWrap: "wrap",
     gap: 10
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8
+  },
+  addStudentBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    borderRadius: 10,
+    paddingVertical: 6.5,
+    paddingHorizontal: 10
+  },
+  addStudentBtnPressed: {
+    backgroundColor: COLORS.primarySoft
+  },
+  addStudentBtnText: {
+    fontSize: 12.5,
+    fontFamily: FONTS.bold,
+    color: COLORS.primary
   },
   sectionTitle: {
     fontSize: 13,
@@ -1565,7 +1757,121 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     flexWrap: "wrap",
-    gap: 8
+    gap: 8,
+    flex: 1
+  },
+  cardBottomRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 8,
+    paddingTop: 2
+  },
+  rowActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6
+  },
+  editRowBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.primary
+  },
+  editRowBtnText: {
+    fontSize: 12,
+    fontFamily: FONTS.bold,
+    color: COLORS.primary
+  },
+  deleteRowBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: "#fef2f2",
+    borderWidth: 1,
+    borderColor: "#fecaca"
+  },
+  deleteRowBtnText: {
+    fontSize: 12,
+    fontFamily: FONTS.bold,
+    color: COLORS.danger
+  },
+  confirmBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.55)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20
+  },
+  confirmCard: {
+    width: "100%",
+    maxWidth: 380,
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
+    padding: 18,
+    alignItems: "center",
+    gap: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border
+  },
+  confirmIconWrap: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: "#fef2f2",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  confirmTitle: {
+    fontSize: 17,
+    fontFamily: FONTS.extrabold,
+    color: COLORS.text
+  },
+  confirmMessage: {
+    fontSize: 13.5,
+    fontFamily: FONTS.regular,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    lineHeight: 20
+  },
+  confirmActions: {
+    flexDirection: "row",
+    gap: 10,
+    width: "100%",
+    marginTop: 6
+  },
+  confirmCancelBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 10,
+    backgroundColor: COLORS.surfaceAlt,
+    alignItems: "center"
+  },
+  confirmCancelText: {
+    fontSize: 13.5,
+    fontFamily: FONTS.bold,
+    color: COLORS.textSecondary
+  },
+  confirmDeleteBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 10,
+    backgroundColor: COLORS.danger,
+    alignItems: "center"
+  },
+  confirmDeleteText: {
+    fontSize: 13.5,
+    fontFamily: FONTS.extrabold,
+    color: "#ffffff"
   },
   docViewBtn: {
     flexDirection: "row",

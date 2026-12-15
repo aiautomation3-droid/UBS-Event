@@ -13,10 +13,7 @@ export function useAdminDirectory(filters) {
   const createStudentMutation = useMutation({
     mutationFn: createAdminStudent,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["admin", "students"] });
-      queryClient.invalidateQueries({ queryKey: ["admin", "overview"] });
-      queryClient.invalidateQueries({ queryKey: ["admin", "categories"] });
-      queryClient.invalidateQueries({ queryKey: ["admin", "schools"] });
+      queryClient.invalidateQueries({ queryKey: ["admin"] });
     }
   });
 

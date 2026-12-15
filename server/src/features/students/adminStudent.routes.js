@@ -104,6 +104,30 @@ router.post("/students", async (req, res, next) => {
   }
 });
 
+router.put("/students/:uid", async (req, res, next) => {
+  try {
+    const student = await studentService.adminUpdateStudent({
+      uid: req.params.uid,
+      userId: req.user.id,
+      payload: req.body
+    });
+    res.status(200).json({ success: true, data: { student } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete("/students/:uid", async (req, res, next) => {
+  try {
+    const result = await studentService.adminDeleteStudent({
+      uid: req.params.uid
+    });
+    res.status(200).json({ success: true, data: result });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get("/students/:uid/documents/:docType", async (req, res, next) => {
   try {
     const fileInfo = await studentService.adminGetStudentDocumentFile({

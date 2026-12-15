@@ -102,6 +102,16 @@ export async function createAdminStudent(payload) {
   return res.data.data.student;
 }
 
+export async function updateAdminStudent(uid, payload) {
+  const res = await axiosClient.put(`/admin/students/${uid}`, payload);
+  return res.data.data.student;
+}
+
+export async function deleteAdminStudent(uid) {
+  const res = await axiosClient.delete(`/admin/students/${uid}`);
+  return res.data.data;
+}
+
 export async function listNameChangeAlerts() {
   const res = await axiosClient.get("/admin/alerts/name-changes");
   return res.data.data.alerts;

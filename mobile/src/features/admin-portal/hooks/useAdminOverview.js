@@ -3,10 +3,13 @@ import { useAuth } from "../../auth/context/AuthContext.jsx";
 import {
   applySchoolSpelling,
   createAdminSchool,
+  createAdminStudent,
   createSchoolTeacher,
+  deleteAdminStudent,
   getAdminCategories,
   getAdminOverview,
-  listAdminSchools
+  listAdminSchools,
+  updateAdminStudent
 } from "../api/adminApi.js";
 
 export function useAdminOverview() {
@@ -24,6 +27,36 @@ export function useAdminCategories() {
     queryKey: ["admin", "categories"],
     queryFn: getAdminCategories,
     enabled: isAuthenticated && user?.role === "admin"
+  });
+}
+
+export function useCreateAdminStudent() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: createAdminStudent,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin"] });
+    }
+  });
+}
+
+export function useUpdateAdminStudent() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ uid, payload }) => updateAdminStudent(uid, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin"] });
+    }
+  });
+}
+
+export function useDeleteAdminStudent() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (uid) => deleteAdminStudent(uid),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin"] });
+    }
   });
 }
 

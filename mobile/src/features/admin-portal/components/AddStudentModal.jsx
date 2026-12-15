@@ -20,6 +20,9 @@ import SchoolPickerModal from "../../teacher-portal/components/SchoolPickerModal
 export default function AddStudentModal({
   visible,
   schools = [],
+  initialSchoolId = null,
+  initialGender = "Girl",
+  initialYob = "2014",
   onClose,
   createStudentMutation
 }) {
@@ -28,6 +31,9 @@ export default function AddStudentModal({
       {visible ? (
         <AddStudentForm
           schools={schools}
+          initialSchoolId={initialSchoolId}
+          initialGender={initialGender}
+          initialYob={initialYob}
           onClose={onClose}
           createStudentMutation={createStudentMutation}
         />
@@ -36,13 +42,20 @@ export default function AddStudentModal({
   );
 }
 
-function AddStudentForm({ schools, onClose, createStudentMutation }) {
+function AddStudentForm({
+  schools,
+  initialSchoolId,
+  initialGender,
+  initialYob,
+  onClose,
+  createStudentMutation
+}) {
   const { showToast } = useToast();
-  const [schoolId, setSchoolId] = useState(() => schools[0]?.id || "");
+  const [schoolId, setSchoolId] = useState(() => initialSchoolId || schools[0]?.id || "");
   const [schoolPickerOpen, setSchoolPickerOpen] = useState(false);
   const [name, setName] = useState("");
-  const [gender, setGender] = useState("Girl");
-  const [yobText, setYobText] = useState("2014");
+  const [gender, setGender] = useState(() => (initialGender === "Boy" ? "Boy" : "Girl"));
+  const [yobText, setYobText] = useState(() => String(initialYob || "2014"));
 
   const selectedSchool = useMemo(
     () => schools.find((s) => s.id === schoolId),
@@ -79,7 +92,12 @@ function AddStudentForm({ schools, onClose, createStudentMutation }) {
       showToast("Athlete added to directory.", "success");
       onClose();
     } catch (err) {
-      showToast(err?.response?.data?.message || "Could not add athlete", "error");
+      showToast(
+        err?.response?.data?.error?.message ||
+          err?.response?.data?.message ||
+          "Could not add athlete",
+        "error"
+      );
     }
   }
 

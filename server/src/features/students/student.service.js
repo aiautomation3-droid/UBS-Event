@@ -814,11 +814,28 @@ export async function adminCreateStudent({ userId, payload = {} }) {
 
   const validYob = validateYob(yob);
   const age = getAgeFromYob(validYob, EVENT_YEAR);
+  const csvCategory = `${gender === "Girl" ? "G" : "B"}${String(age).padStart(2, "0")}`;
 
   const uidSeq = await IdCounter.getNextSeq("student-uid");
   const uid = `STU-${String(uidSeq).padStart(4, "0")}`;
 
-  const seqNum = await IdCounter.getNextSeq(getCounterKey(gender, age, EVENT_YEAR));
+  const counterKey = getCounterKey(gender, age, EVENT_YEAR);
+  const maxExisting = await Student.findOne({
+    $or: [{ csvCategory }, { gender, yob: validYob }]
+  })
+    .sort({ seqNum: -1 })
+    .select("seqNum")
+    .lean();
+  const minRequiredSeq = (maxExisting?.seqNum || 0) + 1;
+  let seqNum = await IdCounter.getNextSeq(counterKey);
+  if (seqNum < minRequiredSeq) {
+    await IdCounter.findByIdAndUpdate(
+      counterKey,
+      { $set: { seq: minRequiredSeq } },
+      { upsert: true }
+    );
+    seqNum = minRequiredSeq;
+  }
   const studentId = generateStudentId(gender, validYob, seqNum, EVENT_YEAR);
 
   const created = await Student.create({
@@ -829,6 +846,7 @@ export async function adminCreateStudent({ userId, payload = {} }) {
     seqNum,
     name: trimmedName,
     originalName: trimmedName,
+    csvCategory,
     gender,
     yob: validYob,
     originalYob: validYob,
@@ -840,6 +858,97 @@ export async function adminCreateStudent({ userId, payload = {} }) {
 
   await created.populate("schoolId", "code name area");
   return formatStudentResponse(created, { docUrlBase: "/api/admin/students" });
+}
+
+/**
+ * Updates an athlete's details or status directly from the Admin portal.
+ * Bib No. (studentId) and originalName/originalYob remain immutable.
+ */
+export async function adminUpdateStudent({ uid, userId, payload = {} }) {
+  const student = await Student.findOne({ uid: String(uid || "").toUpperCase() });
+  if (!student) {
+    throw ApiError.notFound("Student not found");
+  }
+
+  const trimmedName = String(payload.name ?? student.name).trim();
+  if (!trimmedName) {
+    throw ApiError.badRequest("Student name cannot be empty");
+  }
+
+  const gender = payload.gender ?? student.gender;
+  if (!GENDERS.includes(gender)) {
+    throw ApiError.badRequest("Gender must be Girl or Boy");
+  }
+
+  const yob = validateYob(payload.yob ?? student.yob);
+  const nextStatus = payload.status ?? student.status;
+  if (!STUDENT_STATUSES.includes(nextStatus)) {
+    throw ApiError.badRequest(`Invalid status: ${nextStatus}`);
+  }
+
+  if (payload.schoolId && String(payload.schoolId) !== String(student.schoolId)) {
+    const targetSchool = await School.findById(payload.schoolId).lean();
+    if (!targetSchool) {
+      throw ApiError.notFound("Target school not found");
+    }
+    student.schoolId = targetSchool._id;
+  }
+
+  const nameEval = classifyNameChange(student.originalName, trimmedName);
+  student.name = trimmedName;
+  student.gender = gender;
+  student.yob = yob;
+  student.status = nextStatus;
+  student.attendance = nextStatus === "absent" ? "Absent" : "Present";
+  student.nameChangeSeverity = nameEval.severity;
+  student.nameSimilarity = nameEval.similarity;
+  student.nameChangeResolved = nameEval.severity !== "none";
+
+  if (nextStatus === "rejected") {
+    const reason = String(payload.rejectReason ?? student.rejectReason ?? "").trim();
+    student.rejectReason = reason || "Rejected by Admin";
+    student.rejectNotes = String(payload.rejectNotes ?? student.rejectNotes ?? "").trim();
+  } else {
+    student.rejectReason = "";
+    student.rejectNotes = "";
+  }
+
+  if (nextStatus !== "absent") {
+    student.absentReason = "";
+    student.absentNotes = "";
+  }
+
+  student.updatedBy = userId;
+  await student.save();
+  await student.populate("schoolId", "code name area");
+
+  return formatStudentResponse(student, { docUrlBase: "/api/admin/students" });
+}
+
+/**
+ * Deletes an athlete record and its stored encrypted documents (Admin only).
+ */
+export async function adminDeleteStudent({ uid }) {
+  const student = await Student.findOne({ uid: String(uid || "").toUpperCase() }).lean();
+  if (!student) {
+    throw ApiError.notFound("Student not found");
+  }
+
+  const uploadRoot = path.resolve(env.uploadDir);
+  for (const doc of [student.aadhaarDoc, student.idCardDoc]) {
+    if (!doc?.storedPath) continue;
+    const absPath = path.resolve(env.uploadDir, doc.storedPath);
+    if (absPath.startsWith(uploadRoot)) {
+      await deleteEncryptedDocument(absPath, doc.storedPath);
+    }
+  }
+
+  await Student.deleteOne({ _id: student._id });
+
+  return {
+    deletedUid: student.uid,
+    deletedStudentId: student.studentId
+  };
 }
 
 /**
