@@ -11,9 +11,19 @@ let sharedWorkerPromise = null;
 
 async function getOcrWorker() {
   if (!sharedWorkerPromise) {
-    sharedWorkerPromise = createWorker(["eng", "mar"], 1, {
+    sharedWorkerPromise = createWorker(["eng", "tel", "mar"], 1, {
       cachePath: TESSDATA_DIR
     })
+      .catch(() =>
+        createWorker(["eng", "tel"], 1, {
+          cachePath: TESSDATA_DIR
+        })
+      )
+      .catch(() =>
+        createWorker(["eng", "mar"], 1, {
+          cachePath: TESSDATA_DIR
+        })
+      )
       .catch(() =>
         createWorker("eng", 1, {
           cachePath: TESSDATA_DIR
@@ -126,43 +136,149 @@ const DEVA_DIGITS = {
   "९": "9"
 };
 
-/**
- * Transliterates Devanagari (Marathi/Hindi) script into phonetic Latin characters
- * so Devanagari ID/Aadhaar cards match English student names cleanly.
- */
-export function transliterateDevanagariToLatin(input) {
+const TELUGU_VOWELS = {
+  "అ": "a",
+  "ఆ": "aa",
+  "ఇ": "i",
+  "ఈ": "ee",
+  "ఉ": "u",
+  "ఊ": "oo",
+  "ఋ": "ri",
+  "ౠ": "ri",
+  "ఎ": "e",
+  "ఏ": "e",
+  "ఐ": "ai",
+  "ఒ": "o",
+  "ఓ": "o",
+  "ఔ": "au"
+};
+
+const TELUGU_CONSONANTS = {
+  "క": "k",
+  "ఖ": "kh",
+  "గ": "g",
+  "ఘ": "gh",
+  "ఙ": "n",
+  "చ": "ch",
+  "ఛ": "chh",
+  "జ": "j",
+  "ఝ": "jh",
+  "ఞ": "ny",
+  "ట": "t",
+  "ఠ": "th",
+  "డ": "d",
+  "ఢ": "dh",
+  "ణ": "n",
+  "త": "t",
+  "థ": "th",
+  "ద": "d",
+  "ధ": "dh",
+  "న": "n",
+  "ప": "p",
+  "ఫ": "ph",
+  "బ": "b",
+  "భ": "bh",
+  "మ": "m",
+  "య": "y",
+  "ర": "r",
+  "ఱ": "r",
+  "ల": "l",
+  "ళ": "l",
+  "ఴ": "l",
+  "వ": "v",
+  "శ": "sh",
+  "ష": "sh",
+  "స": "s",
+  "హ": "h"
+};
+
+const TELUGU_MATRAS = {
+  "ా": "a",
+  "ి": "i",
+  "ీ": "i",
+  "ు": "u",
+  "ూ": "u",
+  "ృ": "ri",
+  "ౄ": "ri",
+  "ె": "e",
+  "ే": "e",
+  "ై": "ai",
+  "ొ": "o",
+  "ో": "o",
+  "ౌ": "au"
+};
+
+const TELUGU_SIGNS = {
+  "ం": "n",
+  "ఁ": "n",
+  "ః": "h"
+};
+
+const TELUGU_DIGITS = {
+  "౦": "0",
+  "౧": "1",
+  "౨": "2",
+  "౩": "3",
+  "౪": "4",
+  "౫": "5",
+  "౬": "6",
+  "౭": "7",
+  "౮": "8",
+  "౯": "9"
+};
+
+const SCRIPT_TABLES = [
+  {
+    vowels: DEVA_VOWELS,
+    consonants: DEVA_CONSONANTS,
+    matras: DEVA_MATRAS,
+    signs: DEVA_SIGNS,
+    digits: DEVA_DIGITS,
+    viramas: new Set(["्", "़"])
+  },
+  {
+    vowels: TELUGU_VOWELS,
+    consonants: TELUGU_CONSONANTS,
+    matras: TELUGU_MATRAS,
+    signs: TELUGU_SIGNS,
+    digits: TELUGU_DIGITS,
+    viramas: new Set(["్", "ౕ", "ౖ"])
+  }
+];
+
+function transliterateAbugida(input, { vowels, consonants, matras, signs, digits, viramas }) {
   const chars = Array.from(String(input || ""));
   let out = "";
 
   for (let i = 0; i < chars.length; i += 1) {
     const ch = chars[i];
-    if (ch in DEVA_DIGITS) {
-      out += DEVA_DIGITS[ch];
+    if (ch in digits) {
+      out += digits[ch];
       continue;
     }
-    if (ch === "्" || ch === "़") {
+    if (viramas.has(ch)) {
       continue;
     }
-    if (ch in DEVA_VOWELS) {
-      out += DEVA_VOWELS[ch];
+    if (ch in vowels) {
+      out += vowels[ch];
       continue;
     }
-    if (ch in DEVA_SIGNS) {
-      out += DEVA_SIGNS[ch];
+    if (ch in signs) {
+      out += signs[ch];
       continue;
     }
-    if (ch in DEVA_MATRAS) {
-      out += DEVA_MATRAS[ch];
+    if (ch in matras) {
+      out += matras[ch];
       continue;
     }
-    if (ch in DEVA_CONSONANTS) {
-      out += DEVA_CONSONANTS[ch];
+    if (ch in consonants) {
+      out += consonants[ch];
       const next = chars[i + 1];
       const isNextMatraOrHalant =
-        next === "्" || (next && next in DEVA_MATRAS);
-      const isNextDevaConsonant = next && next in DEVA_CONSONANTS;
-      // Insert implicit schwa 'a' between consonants inside a word
-      if (!isNextMatraOrHalant && isNextDevaConsonant) {
+        viramas.has(next) || (next && next in matras);
+      const isNextConsonant = next && next in consonants;
+      // Insert implicit 'a' vowel between adjacent consonants inside a word
+      if (!isNextMatraOrHalant && isNextConsonant) {
         out += "a";
       }
       continue;
@@ -173,9 +289,49 @@ export function transliterateDevanagariToLatin(input) {
   return out;
 }
 
+/**
+ * Transliterates Devanagari (Marathi/Hindi) script into phonetic Latin characters
+ * so Devanagari ID/Aadhaar cards match English student names cleanly.
+ */
+export function transliterateDevanagariToLatin(input) {
+  return transliterateAbugida(input, SCRIPT_TABLES[0]);
+}
+
+/**
+ * Transliterates Telugu and Devanagari (Marathi/Hindi) scripts into phonetic Latin characters
+ * so regional-language ID/Aadhaar cards match English student names cleanly.
+ */
+export function transliterateIndicToLatin(input) {
+  let out = String(input || "");
+  for (const table of SCRIPT_TABLES) {
+    out = transliterateAbugida(out, table);
+  }
+  return out;
+}
+
 function normalizeWords(value) {
-  const stopWords = new Set(["mr", "mrs", "ms", "miss", "kumari", "shri", "smt", "dr", "nav", "name"]);
-  const latinized = transliterateDevanagariToLatin(value);
+  const stopWords = new Set([
+    "mr",
+    "mrs",
+    "ms",
+    "miss",
+    "kumari",
+    "shri",
+    "smt",
+    "dr",
+    "nav",
+    "name",
+    "peru",
+    "tandri",
+    "tedi",
+    "puttina",
+    "janma",
+    "chirunama",
+    "purushudu",
+    "stree",
+    "mahila"
+  ]);
+  const latinized = transliterateIndicToLatin(value);
   return latinized
     .toLowerCase()
     .replace(/[^a-z\s]/g, " ")
@@ -302,7 +458,7 @@ export function matchNameAgainstOcrText(rawText, candidateNames = []) {
 }
 
 /**
- * Extracts readable text from an image buffer (local Tesseract eng+mar) or PDF buffer.
+ * Extracts readable text from an image buffer (local Tesseract eng+tel+mar) or PDF buffer.
  */
 export async function extractDocumentText(buffer, realType) {
   if (realType.kind === "pdf") {
@@ -335,8 +491,8 @@ export async function extractDocumentText(buffer, realType) {
  * Parses a birth year (2005–2022) from OCR text if present near DOB/Year labels or standalone.
  */
 export function extractBirthYearFromText(text) {
-  const safe = transliterateDevanagariToLatin(String(text || ""));
-  const dobMatch = safe.match(/(?:DOB|D\.O\.B|Birth|YOB|Year)[^\d]{0,16}(?:[0-3]?\d[\/\-.][01]?\d[\/\-.])?(200[5-9]|201[0-9]|202[0-2])/i);
+  const safe = transliterateIndicToLatin(String(text || ""));
+  const dobMatch = safe.match(/(?:DOB|D\.O\.B|Birth|YOB|Year|Janma|Puttina|Tedi)[^\d]{0,20}(?:[0-3]?\d[\/\-.][01]?\d[\/\-.])?(200[5-9]|201[0-9]|202[0-2])/i);
   if (dobMatch) {
     return Number(dobMatch[1]);
   }
@@ -383,7 +539,7 @@ export async function verifyDocumentAgainstStudent({
     };
   }
 
-  const alphaOnly = transliterateDevanagariToLatin(extractedText).replace(/[^a-zA-Z0-9]/g, "");
+  const alphaOnly = transliterateIndicToLatin(extractedText).replace(/[^a-zA-Z0-9]/g, "");
   if (alphaOnly.length < 6) {
     return {
       status: "unreadable",
