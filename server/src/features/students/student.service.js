@@ -119,6 +119,9 @@ export function formatStudentResponse(doc, { docUrlBase = "/api/teacher/students
     nameChangeSeverity: s.nameChangeSeverity,
     nameSimilarity: s.nameSimilarity,
     nameChangeResolved: Boolean(s.nameChangeResolved),
+    isReplaced: Boolean(s.isReplaced),
+    replacementReason: s.replacementReason || "",
+    replacedAt: s.replacedAt || null,
     documents: {
       aadhaar: sanitizeDocMeta(s.aadhaarDoc, s.uid, "aadhaar", docUrlBase),
       idCard: sanitizeDocMeta(s.idCardDoc, s.uid, "idCard", docUrlBase)
@@ -535,6 +538,128 @@ export async function uploadStudentDocument({
   return {
     student: formatStudentResponse(student),
     autoUpdated,
+    verification: verificationPayload
+  };
+}
+
+/**
+ * Replaces an athlete with another eligible student under the same Bib No.,
+ * saving the replacement reason, name, YOB, and new Aadhaar Card.
+ */
+export async function replaceTeacherStudent({
+  schoolId,
+  userId,
+  uid,
+  reason,
+  name,
+  gender,
+  yob,
+  file
+}) {
+  const trimmedReason = String(reason || "").trim();
+  if (!trimmedReason) {
+    throw ApiError.badRequest("Replacement reason is required");
+  }
+
+  const trimmedName = String(name || "").trim();
+  if (!trimmedName) {
+    throw ApiError.badRequest("Replacement student name is required");
+  }
+
+  const validYob = validateYob(yob);
+
+  if (!file?.buffer?.length) {
+    throw ApiError.badRequest("Replacement student's Aadhaar Card file is required");
+  }
+
+  const realType = detectRealFileType(file.buffer);
+  if (!realType) {
+    throw ApiError.badRequest(
+      "Unsupported or corrupted file. Only real JPG, PNG, WEBP, or PDF files are allowed."
+    );
+  }
+
+  const student = await Student.findOne({ uid: String(uid).toUpperCase(), schoolId });
+  if (!student) {
+    throw ApiError.notFound("Student not found in your school");
+  }
+
+  const nextGender = gender || student.gender;
+  if (!GENDERS.includes(nextGender)) {
+    throw ApiError.badRequest("Gender must be Girl or Boy");
+  }
+
+  const category = getCategoryInfo(nextGender, validYob, EVENT_YEAR);
+  if (!category.valid) {
+    throw ApiError.badRequest(
+      `Replacement athlete must be aged 7–15 years (YOB ${EVENT_YEAR - 15}–${EVENT_YEAR - 7}).`
+    );
+  }
+
+  const verification = await verifyDocumentAgainstStudent({
+    buffer: file.buffer,
+    realType,
+    docType: "aadhaar",
+    student,
+    candidateNames: [trimmedName]
+  });
+
+  const { cleanBuffer, mimeType: cleanMimeType } = await sanitizeDocumentBuffer(
+    file.buffer,
+    realType
+  );
+  const storedName = await saveEncryptedDocument(cleanBuffer);
+
+  const verificationPayload = {
+    status: verification.status,
+    extractedName: verification.extractedName,
+    nameSimilarity: verification.nameSimilarity,
+    mismatchReason: verification.mismatchReason,
+    checkedAt: verification.checkedAt
+  };
+
+  try {
+    await deleteStoredFileIfExists(student.aadhaarDoc?.storedPath);
+    await deleteStoredFileIfExists(student.idCardDoc?.storedPath);
+
+    student.aadhaarDoc = {
+      fileName: file.originalname,
+      storedPath: storedName,
+      mimeType: cleanMimeType,
+      detectedYob: verification.detectedYob || validYob,
+      verification: verificationPayload,
+      uploadedAt: new Date()
+    };
+    student.idCardDoc = null;
+
+    const nameDiff = classifyNameChange(student.originalName, trimmedName);
+    student.name = trimmedName;
+    student.gender = nextGender;
+    student.yob = validYob;
+    student.status = "confirmed";
+    student.attendance = "Present";
+    student.absentReason = "";
+    student.absentNotes = "";
+    student.rejectReason = "";
+    student.rejectNotes = "";
+    student.isReplaced = true;
+    student.replacementReason = trimmedReason;
+    student.replacedAt = new Date();
+    student.nameChangeSeverity = nameDiff.severity;
+    student.nameSimilarity = nameDiff.similarity;
+    student.nameChangeResolved = false;
+    student.updatedBy = userId;
+
+    await student.save();
+  } catch (err) {
+    await deleteStoredFileIfExists(storedName);
+    throw err;
+  }
+
+  const stats = await getSchoolStats(schoolId);
+  return {
+    student: formatStudentResponse(student),
+    stats,
     verification: verificationPayload
   };
 }

@@ -58,6 +58,28 @@ export async function updateTeacherStudent(uid, payload, schoolId = null) {
   return res.data.data;
 }
 
+async function appendUploadAsset(form, asset, fallbackPrefix = "doc") {
+  if (Platform.OS === "web") {
+    if (asset.file) {
+      form.append("file", asset.file);
+      return;
+    }
+    const fileResp = await fetch(asset.uri);
+    const blob = await fileResp.blob();
+    const ext = (asset.mimeType || blob.type || "image/jpeg").split("/")[1] || "jpg";
+    const fileName =
+      asset.fileName || asset.name || `${fallbackPrefix}-${Date.now()}.${ext}`;
+    form.append("file", blob, fileName);
+    return;
+  }
+
+  form.append("file", {
+    uri: asset.uri,
+    name: asset.fileName || asset.name || `${fallbackPrefix}-${Date.now()}.jpg`,
+    type: asset.mimeType || "image/jpeg"
+  });
+}
+
 export async function uploadStudentDocument(
   uid,
   { schoolId = null, docType, asset, detectedYob, candidateName }
@@ -70,25 +92,28 @@ export async function uploadStudentDocument(
     form.append("detectedYob", String(detectedYob));
   }
 
-  if (Platform.OS === "web") {
-    if (asset.file) {
-      form.append("file", asset.file);
-    } else {
-      const fileResp = await fetch(asset.uri);
-      const blob = await fileResp.blob();
-      const ext = (asset.mimeType || blob.type || "image/jpeg").split("/")[1] || "jpg";
-      const fileName = asset.fileName || asset.name || `${docType}-${Date.now()}.${ext}`;
-      form.append("file", blob, fileName);
-    }
-  } else {
-    form.append("file", {
-      uri: asset.uri,
-      name: asset.fileName || asset.name || `${docType}-${Date.now()}.jpg`,
-      type: asset.mimeType || "image/jpeg"
-    });
-  }
+  await appendUploadAsset(form, asset, docType);
 
   const res = await axiosClient.post(`/teacher/students/${uid}/documents`, form, {
+    headers: { "Content-Type": "multipart/form-data" }
+  });
+  return res.data.data;
+}
+
+export async function replaceTeacherStudent(
+  uid,
+  { schoolId = null, reason, name, gender, yob, asset }
+) {
+  const form = new FormData();
+  if (schoolId) form.append("schoolId", schoolId);
+  form.append("reason", String(reason || "").trim());
+  form.append("name", String(name || "").trim());
+  if (gender) form.append("gender", String(gender).trim());
+  form.append("yob", String(yob ?? "").trim());
+
+  await appendUploadAsset(form, asset, "aadhaar");
+
+  const res = await axiosClient.post(`/teacher/students/${uid}/replace`, form, {
     headers: { "Content-Type": "multipart/form-data" }
   });
   return res.data.data;

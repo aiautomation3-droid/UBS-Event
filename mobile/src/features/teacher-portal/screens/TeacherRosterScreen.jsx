@@ -42,7 +42,8 @@ export default function TeacherRosterScreen({ route, navigation }) {
     createWalkInMutation,
     updateStudentMutation,
     uploadDocMutation,
-    deleteDocMutation
+    deleteDocMutation,
+    replaceStudentMutation
   } = useTeacherStudents({
     schoolId,
     status: "all",
@@ -162,6 +163,7 @@ export default function TeacherRosterScreen({ route, navigation }) {
         updateStudentMutation={updateStudentMutation}
         uploadDocMutation={uploadDocMutation}
         deleteDocMutation={deleteDocMutation}
+        replaceStudentMutation={replaceStudentMutation}
       />
     </View>
   );

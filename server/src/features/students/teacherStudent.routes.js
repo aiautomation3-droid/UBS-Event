@@ -52,6 +52,28 @@ router.put("/:uid", async (req, res, next) => {
   }
 });
 
+router.post("/:uid/replace", documentUpload.single("file"), async (req, res, next) => {
+  try {
+    const schoolId = await resolveTeacherSchoolId(
+      req.user,
+      req.body?.schoolId || req.query.schoolId
+    );
+    const data = await studentService.replaceTeacherStudent({
+      schoolId,
+      userId: req.user.id,
+      uid: req.params.uid,
+      reason: req.body?.reason,
+      name: req.body?.name,
+      gender: req.body?.gender,
+      yob: req.body?.yob,
+      file: req.file
+    });
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post("/:uid/documents", documentUpload.single("file"), async (req, res, next) => {
   try {
     const schoolId = await resolveTeacherSchoolId(

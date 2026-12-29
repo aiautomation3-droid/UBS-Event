@@ -188,6 +188,20 @@ const studentSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
+    isReplaced: {
+      type: Boolean,
+      default: false
+    },
+    replacementReason: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 300
+    },
+    replacedAt: {
+      type: Date,
+      default: null
+    },
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

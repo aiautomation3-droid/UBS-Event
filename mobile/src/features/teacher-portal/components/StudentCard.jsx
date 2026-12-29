@@ -37,10 +37,19 @@ export default function StudentCard({ student, onPress }) {
           label={`${student.gender === "Girl" ? "Girls" : "Boys"} • Age ${student.age}`}
           tone={student.gender === "Girl" ? "girl" : "boy"}
         />
-        {student.nameChangeSeverity === "major" && (
+        {student.isReplaced ? (
+          <StatusBadge
+            label={
+              student.replacementReason
+                ? `Replaced: ${student.replacementReason}`
+                : "Replaced"
+            }
+            tone="warning"
+          />
+        ) : student.nameChangeSeverity === "major" ? (
           <StatusBadge label="Name Replaced" tone="danger" />
-        )}
-        {student.nameChangeSeverity === "minor" && (
+        ) : null}
+        {!student.isReplaced && student.nameChangeSeverity === "minor" && (
           <StatusBadge label="Spelling Fixed" tone="info" />
         )}
       </View>

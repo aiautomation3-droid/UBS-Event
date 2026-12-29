@@ -4,6 +4,7 @@ import {
   createWalkInStudent,
   deleteStudentDocument,
   listTeacherStudents,
+  replaceTeacherStudent,
   updateTeacherStudent,
   uploadStudentDocument
 } from "../api/teacherApi.js";
@@ -46,11 +47,18 @@ export function useTeacherStudents(filters) {
     onSuccess: syncAll
   });
 
+  const replaceStudentMutation = useMutation({
+    mutationFn: ({ uid, schoolId, reason, name, gender, yob, asset }) =>
+      replaceTeacherStudent(uid, { schoolId, reason, name, gender, yob, asset }),
+    onSuccess: syncAll
+  });
+
   return {
     studentsQuery,
     createWalkInMutation,
     updateStudentMutation,
     uploadDocMutation,
-    deleteDocMutation
+    deleteDocMutation,
+    replaceStudentMutation
   };
 }

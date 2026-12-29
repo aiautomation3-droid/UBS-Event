@@ -461,11 +461,12 @@ export default function AdminDirectoryScreen() {
         }
       >
         <View style={styles.kpiGrid}>
-          <View style={styles.kpiRow}>
+          <View style={styles.kpiTopCenterRow}>
             <KpiStatCard
               label="Total Athletes"
               value={overview.totalStudents}
               valueColor={COLORS.text}
+              cardStyle={styles.kpiCardCentered}
               active={kpiFilter === "all"}
               activeStyle={styles.kpiCardActiveTotal}
               exporting={exportingKey === "card-all"}
@@ -475,10 +476,14 @@ export default function AdminDirectoryScreen() {
                 handleExportExcel("all", selectedSchool, "card-all", selectedCategoryId)
               }
             />
+          </View>
+
+          <View style={styles.kpiRow}>
             <KpiStatCard
               label="Confirmed"
               value={overview.confirmed}
               valueColor={COLORS.success}
+              cardStyle={styles.kpiCardFlex}
               active={kpiFilter === "confirmed"}
               activeStyle={styles.kpiCardActiveConfirmed}
               exporting={exportingKey === "card-confirmed"}
@@ -488,13 +493,11 @@ export default function AdminDirectoryScreen() {
                 handleExportExcel("confirmed", selectedSchool, "card-confirmed", selectedCategoryId)
               }
             />
-          </View>
-
-          <View style={styles.kpiRow}>
             <KpiStatCard
               label="Rejected"
               value={overview.rejected}
               valueColor={COLORS.danger}
+              cardStyle={styles.kpiCardFlex}
               active={kpiFilter === "rejected"}
               activeStyle={styles.kpiCardActiveRejected}
               exporting={exportingKey === "card-rejected"}
@@ -508,6 +511,7 @@ export default function AdminDirectoryScreen() {
               label="Changed"
               value={overview.changed}
               valueColor="#b45309"
+              cardStyle={styles.kpiCardFlex}
               active={kpiFilter === "changed"}
               activeStyle={styles.kpiCardActiveChanged}
               exporting={exportingKey === "card-changed"}
@@ -1174,6 +1178,7 @@ function KpiStatCard({
   label,
   value,
   valueColor,
+  cardStyle,
   active,
   activeStyle,
   exporting,
@@ -1182,7 +1187,7 @@ function KpiStatCard({
   onExport
 }) {
   return (
-    <Pressable style={[styles.kpiCard, active && activeStyle]} onPress={onPress}>
+    <Pressable style={[styles.kpiCard, cardStyle, active && activeStyle]} onPress={onPress}>
       <View style={styles.kpiCardHeader}>
         <Text style={styles.kpiLabel} numberOfLines={1}>
           {label}
@@ -1299,8 +1304,15 @@ function AdminStudentDetailCard({
           tone="neutral"
         />
         <StatusBadge label={confMeta.label} tone={confMeta.tone} />
+        {item.isReplaced ? <StatusBadge label="Replaced" tone="warning" /> : null}
         {anyChange ? <StatusBadge label="Changed" tone="warning" /> : null}
       </View>
+
+      {item.isReplaced && item.replacementReason ? (
+        <Text style={[styles.rejectReasonText, { color: "#b45309" }]}>
+          Replacement Reason: {item.replacementReason}
+        </Text>
+      ) : null}
 
       {item.status === "rejected" && item.rejectReason ? (
         <Text style={styles.rejectReasonText}>
@@ -1389,32 +1401,47 @@ const styles = StyleSheet.create({
   kpiGrid: {
     gap: 8
   },
+  kpiTopCenterRow: {
+    flexDirection: "row",
+    justifyContent: "center"
+  },
   kpiRow: {
     flexDirection: "row",
-    gap: 8
+    gap: 6
   },
   kpiCard: {
-    flex: 1,
     backgroundColor: COLORS.surface,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: COLORS.border,
+    paddingVertical: 10,
+    paddingHorizontal: 8
+  },
+  kpiCardFlex: {
+    flex: 1,
+    minWidth: 0
+  },
+  kpiCardCentered: {
+    width: "62%",
+    minWidth: 185,
+    maxWidth: 260,
     paddingVertical: 11,
-    paddingHorizontal: 10
+    paddingHorizontal: 12
   },
   kpiCardHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 6
+    gap: 3
   },
   kpiDownloadBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 7,
+    width: 21,
+    height: 21,
+    borderRadius: 6,
     backgroundColor: COLORS.primarySoft,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
+    flexShrink: 0
   },
   kpiCardActiveTotal: {
     borderColor: COLORS.primary,
@@ -1437,13 +1464,15 @@ const styles = StyleSheet.create({
     backgroundColor: "#fff7ed"
   },
   kpiLabel: {
-    fontSize: 10.5,
+    flexShrink: 1,
+    fontSize: 9,
+    letterSpacing: -0.2,
     fontFamily: FONTS.bold,
     color: COLORS.textMuted,
     textTransform: "uppercase"
   },
   kpiValue: {
-    fontSize: 22,
+    fontSize: 20,
     fontFamily: FONTS.extrabold,
     marginTop: 4
   },

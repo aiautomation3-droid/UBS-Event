@@ -41,6 +41,11 @@ function buildChangesSummary(s) {
   if (s.originalStudentId && s.studentId !== s.originalStudentId) {
     changes.push(`Bib: ${s.originalStudentId} -> ${s.studentId}`);
   }
+  if (s.isReplaced) {
+    changes.push(
+      s.replacementReason ? `Replaced (${s.replacementReason})` : "Replaced"
+    );
+  }
   return changes.join(" | ");
 }
 

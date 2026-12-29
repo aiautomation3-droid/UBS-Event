@@ -26,6 +26,7 @@ import {
 import { COLORS, FONTS } from "../../../shared/constants/theme.js";
 import { classifyNameChange } from "../../../shared/utils/levenshtein.js";
 import { fetchTeacherStudentDocument } from "../api/teacherApi.js";
+import ReplaceStudentModal from "./ReplaceStudentModal.jsx";
 
 const INITIAL_YOB = "2014";
 
@@ -39,7 +40,8 @@ export default function StudentVerificationModal({
   createWalkInMutation,
   updateStudentMutation,
   uploadDocMutation,
-  deleteDocMutation
+  deleteDocMutation,
+  replaceStudentMutation
 }) {
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -55,6 +57,7 @@ export default function StudentVerificationModal({
           updateStudentMutation={updateStudentMutation}
           uploadDocMutation={uploadDocMutation}
           deleteDocMutation={deleteDocMutation}
+          replaceStudentMutation={replaceStudentMutation}
         />
       ) : null}
     </Modal>
@@ -70,7 +73,8 @@ function StudentVerificationContent({
   createWalkInMutation,
   updateStudentMutation,
   uploadDocMutation,
-  deleteDocMutation
+  deleteDocMutation,
+  replaceStudentMutation
 }) {
   const { showToast } = useToast();
   const isEdit = Boolean(student);
@@ -87,6 +91,7 @@ function StudentVerificationContent({
   const [uploadingDoc, setUploadingDoc] = useState(null);
   const [viewingDoc, setViewingDoc] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null);
+  const [replaceModalVisible, setReplaceModalVisible] = useState(false);
   const [formError, setFormError] = useState("");
   const [docsState, setDocsState] = useState({
     aadhaar: student?.documents?.aadhaar || null,
@@ -128,7 +133,8 @@ function StudentVerificationContent({
     createWalkInMutation.isPending ||
     updateStudentMutation.isPending ||
     uploadDocMutation.isPending ||
-    deleteDocMutation.isPending;
+    deleteDocMutation.isPending ||
+    Boolean(replaceStudentMutation?.isPending);
 
   async function uploadAsset(docType, asset) {
     setFormError("");
@@ -558,7 +564,28 @@ function StudentVerificationContent({
                       setStatus("rejected");
                     }}
                   />
+                  <StatusChoice
+                    label="Replace"
+                    icon="swap-horizontal"
+                    active={Boolean(student?.isReplaced)}
+                    color="#d97706"
+                    soft="#fffbeb"
+                    activeSoft="#fef3c7"
+                    softBorder="#fde68a"
+                    onPress={() => {
+                      setFormError("");
+                      setReplaceModalVisible(true);
+                    }}
+                  />
                 </View>
+
+                {student?.isReplaced && student?.replacementReason ? (
+                  <View style={[styles.warnBox, { backgroundColor: "#fffbeb" }]}>
+                    <Text style={[styles.warnText, { color: "#92400e" }]}>
+                      Replaced ({student.replacementReason}). Tap Replace to update again.
+                    </Text>
+                  </View>
+                ) : null}
 
                 {status === "rejected" && (
                   <View style={styles.reasonBox}>
@@ -666,6 +693,18 @@ function StudentVerificationContent({
             </View>
           </View>
         </Modal>
+
+        <ReplaceStudentModal
+          visible={replaceModalVisible}
+          student={student}
+          schoolId={schoolId}
+          onClose={() => setReplaceModalVisible(false)}
+          onReplaced={() => {
+            setReplaceModalVisible(false);
+            onClose();
+          }}
+          replaceStudentMutation={replaceStudentMutation}
+        />
       </SafeAreaView>
   );
 }
