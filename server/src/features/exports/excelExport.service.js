@@ -144,30 +144,26 @@ export async function streamConfirmedAndRejectedExcel(
     }
   }
 
+  const changedExpr = {
+    $or: [
+      { $ne: ["$name", "$originalName"] },
+      { $ne: ["$yob", "$originalYob"] },
+      { $ne: ["$studentId", "$originalStudentId"] },
+      { $eq: ["$isReplaced", true] }
+    ]
+  };
+
   if (normalizedFilter === "confirmed") {
     query.status = "confirmed";
+    query.$expr = { $not: changedExpr };
   } else if (normalizedFilter === "rejected") {
     query.status = "rejected";
   } else if (normalizedFilter === "changed") {
-    query.$expr = {
-      $or: [
-        { $ne: ["$name", "$originalName"] },
-        { $ne: ["$yob", "$originalYob"] },
-        { $ne: ["$studentId", "$originalStudentId"] }
-      ]
-    };
+    query.$expr = changedExpr;
   } else if (normalizedFilter === "default") {
     query.$or = [
       { status: { $in: ["confirmed", "rejected"] } },
-      {
-        $expr: {
-          $or: [
-            { $ne: ["$name", "$originalName"] },
-            { $ne: ["$yob", "$originalYob"] },
-            { $ne: ["$studentId", "$originalStudentId"] }
-          ]
-        }
-      }
+      { $expr: changedExpr }
     ];
   }
 

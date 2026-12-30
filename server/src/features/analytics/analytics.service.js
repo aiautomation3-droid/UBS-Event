@@ -7,10 +7,20 @@ import { Student } from "../students/student.model.js";
  * Computes global Admin dashboard KPIs across all schools, students, and alerts.
  */
 export async function getAdminOverview() {
+  const changedCondition = {
+    $or: [
+      { $ne: ["$name", "$originalName"] },
+      { $ne: ["$yob", "$originalYob"] },
+      { $ne: ["$studentId", "$originalStudentId"] },
+      { $eq: ["$isReplaced", true] }
+    ]
+  };
+
   const [
     totalSchools,
     flaggedSchools,
     statusAgg,
+    confirmedWithoutChangesCount,
     changedCount,
     unresolvedMajorNameChanges,
     totalNameEdits
@@ -19,13 +29,11 @@ export async function getAdminOverview() {
     School.countDocuments({ spellingStatus: "flagged" }),
     Student.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
     Student.countDocuments({
-      $expr: {
-        $or: [
-          { $ne: ["$name", "$originalName"] },
-          { $ne: ["$yob", "$originalYob"] },
-          { $ne: ["$studentId", "$originalStudentId"] }
-        ]
-      }
+      status: "confirmed",
+      $expr: { $not: changedCondition }
+    }),
+    Student.countDocuments({
+      $expr: changedCondition
     }),
     Student.countDocuments({ nameChangeSeverity: "major", nameChangeResolved: false }),
     Student.countDocuments({ nameChangeSeverity: { $in: ["minor", "major"] } })
@@ -40,14 +48,18 @@ export async function getAdminOverview() {
     changed: changedCount || 0
   };
 
+  let rawConfirmedTotal = 0;
   for (const row of statusAgg) {
-    if (row._id in counts) {
+    if (row._id === "confirmed") {
+      rawConfirmedTotal = row.count;
+    } else if (row._id in counts) {
       counts[row._id] = row.count;
     }
     counts.totalStudents += row.count;
   }
 
-  const reviewed = counts.confirmed + counts.absent + counts.rejected;
+  counts.confirmed = confirmedWithoutChangesCount || 0;
+  const reviewed = rawConfirmedTotal + counts.absent + counts.rejected;
   const readinessPercent =
     counts.totalStudents > 0 ? Math.round((reviewed / counts.totalStudents) * 100) : 0;
 

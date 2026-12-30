@@ -51,7 +51,8 @@ export async function listAdminDirectory({
   status = "all",
   categoryId = "all",
   search = "",
-  changedOnly = false
+  changedOnly = false,
+  unchangedOnly = false
 } = {}) {
   const res = await axiosClient.get("/admin/students", {
     params: {
@@ -61,7 +62,8 @@ export async function listAdminDirectory({
       status,
       categoryId,
       ...(search ? { search } : {}),
-      ...(changedOnly ? { changedOnly: "true" } : {})
+      ...(changedOnly ? { changedOnly: "true" } : {}),
+      ...(unchangedOnly ? { unchangedOnly: "true" } : {})
     }
   });
   return res.data.data;
@@ -72,6 +74,7 @@ export async function listAllAdminFilteredStudents({
   status = "all",
   categoryId = "all",
   changedOnly = false,
+  unchangedOnly = false,
   search = ""
 } = {}) {
   const allStudents = [];
@@ -86,7 +89,8 @@ export async function listAllAdminFilteredStudents({
       status,
       categoryId,
       search,
-      changedOnly
+      changedOnly,
+      unchangedOnly
     });
     if (Array.isArray(data?.students)) {
       allStudents.push(...data.students);

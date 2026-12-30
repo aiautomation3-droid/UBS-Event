@@ -57,11 +57,11 @@ function hasStudentChanges(item) {
   const nameChanged = Boolean(item?.originalName && item.originalName !== item.name);
   const yobChanged = Boolean(item?.originalYob && item.originalYob !== item.yob);
   const bibChanged = Boolean(item?.originalStudentId && item.originalStudentId !== item.studentId);
-  return nameChanged || yobChanged || bibChanged;
+  return nameChanged || yobChanged || bibChanged || Boolean(item?.isReplaced);
 }
 
 function matchesStudentFilter(st, queryText, kpiFilter, includeSchool = false) {
-  if (kpiFilter === "confirmed" && st.status !== "confirmed") return false;
+  if (kpiFilter === "confirmed" && (st.status !== "confirmed" || hasStudentChanges(st))) return false;
   if (kpiFilter === "rejected" && st.status !== "rejected") return false;
   if (kpiFilter === "changed" && !hasStudentChanges(st)) return false;
 
@@ -206,7 +206,8 @@ export default function AdminDirectoryScreen() {
     queryFn: () =>
       listAllAdminFilteredStudents({
         status: kpiFilter === "changed" ? "all" : kpiFilter,
-        changedOnly: kpiFilter === "changed"
+        changedOnly: kpiFilter === "changed",
+        unchangedOnly: kpiFilter === "confirmed"
       }),
     enabled: !selectedSchool && selectedCategoryId === "all" && kpiFilter !== "all",
     placeholderData: (prev) => prev
@@ -231,9 +232,10 @@ export default function AdminDirectoryScreen() {
     let rejected = 0;
     let changed = 0;
     for (const st of allCategoryStudents) {
-      if (st.status === "confirmed") confirmed += 1;
+      const studentChanged = hasStudentChanges(st);
+      if (st.status === "confirmed" && !studentChanged) confirmed += 1;
       else if (st.status === "rejected") rejected += 1;
-      if (hasStudentChanges(st)) changed += 1;
+      if (studentChanged) changed += 1;
     }
     return {
       totalStudents: allCategoryStudents.length,
@@ -295,8 +297,8 @@ export default function AdminDirectoryScreen() {
 
   const sortedKpiStudents = useMemo(() => {
     const list = [...(kpiFilteredStudentsQuery.data || [])].sort(sortByNameAsc);
-    return list.filter((st) => matchesStudentFilter(st, searchText, "all", true));
-  }, [kpiFilteredStudentsQuery.data, searchText]);
+    return list.filter((st) => matchesStudentFilter(st, searchText, kpiFilter, true));
+  }, [kpiFilteredStudentsQuery.data, searchText, kpiFilter]);
 
   const globalSearchResults = useMemo(
     () => [...(globalStudentSearchQuery.data?.students || [])].sort(sortByNameAsc),
