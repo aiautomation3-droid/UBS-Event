@@ -8,6 +8,7 @@ const TONE_STYLES = {
   info: { bg: COLORS.infoSoft, text: "#075985" },
   girl: { bg: COLORS.girlBg, text: COLORS.girlText },
   boy: { bg: COLORS.boyBg, text: COLORS.boyText },
+  replaced: { bg: "#ede9fe", text: "#6d28d9" },
   neutral: { bg: "#f1f5f9", text: "#475569" }
 };
 

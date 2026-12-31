@@ -87,6 +87,7 @@ router.get("/students", async (req, res, next) => {
       categoryId,
       search,
       changedOnly,
+      replacedOnly,
       unchangedOnly
     } = req.query;
     const data = await studentService.listAdminDirectory({
@@ -97,6 +98,7 @@ router.get("/students", async (req, res, next) => {
       categoryId,
       search,
       changedOnly: changedOnly === "true" || changedOnly === true,
+      replacedOnly: replacedOnly === "true" || replacedOnly === true,
       unchangedOnly: unchangedOnly === "true" || unchangedOnly === true
     });
     res.status(200).json({ success: true, data });

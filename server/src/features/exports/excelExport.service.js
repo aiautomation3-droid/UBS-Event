@@ -56,7 +56,7 @@ function formatVerificationLabel(status) {
   return "Pending";
 }
 
-const VALID_FILTERS = new Set(["all", "confirmed", "rejected", "changed"]);
+const VALID_FILTERS = new Set(["all", "confirmed", "rejected", "changed", "replaced"]);
 
 function getSheetAndFileMeta(filter, schoolCode = "", categoryCode = "") {
   const safeSchool = schoolCode
@@ -86,6 +86,12 @@ function getSheetAndFileMeta(filter, schoolCode = "", categoryCode = "") {
       fileName: `${filePrefix}changed.xlsx`
     };
   }
+  if (filter === "replaced") {
+    return {
+      sheetName: `${sheetPrefix}Replaced Athletes`.slice(0, 31),
+      fileName: `${filePrefix}replaced.xlsx`
+    };
+  }
   if (filter === "all") {
     return {
       sheetName: `${sheetPrefix}All Athletes`.slice(0, 31),
@@ -101,6 +107,9 @@ function getSheetAndFileMeta(filter, schoolCode = "", categoryCode = "") {
 function getStatusColors(rowStatus) {
   if (rowStatus === "Rejected") {
     return { font: "FFB91C1C", fill: "FFFEE2E2" };
+  }
+  if (rowStatus === "Replaced") {
+    return { font: "FF6D28D9", fill: "FFF3E8FF" };
   }
   if (rowStatus === "Changed") {
     return { font: "FFB45309", fill: "FFFEF3C7" };
@@ -144,26 +153,33 @@ export async function streamConfirmedAndRejectedExcel(
     }
   }
 
-  const changedExpr = {
+  const fieldChangedExpr = {
     $or: [
       { $ne: ["$name", "$originalName"] },
       { $ne: ["$yob", "$originalYob"] },
-      { $ne: ["$studentId", "$originalStudentId"] },
-      { $eq: ["$isReplaced", true] }
+      { $ne: ["$studentId", "$originalStudentId"] }
     ]
+  };
+  const anyChangedOrReplacedExpr = {
+    $or: [{ $eq: ["$isReplaced", true] }, fieldChangedExpr]
+  };
+  const changedOnlyExpr = {
+    $and: [{ $ne: ["$isReplaced", true] }, fieldChangedExpr]
   };
 
   if (normalizedFilter === "confirmed") {
     query.status = "confirmed";
-    query.$expr = { $not: changedExpr };
+    query.$expr = { $not: anyChangedOrReplacedExpr };
   } else if (normalizedFilter === "rejected") {
     query.status = "rejected";
   } else if (normalizedFilter === "changed") {
-    query.$expr = changedExpr;
+    query.$expr = changedOnlyExpr;
+  } else if (normalizedFilter === "replaced") {
+    query.isReplaced = true;
   } else if (normalizedFilter === "default") {
     query.$or = [
       { status: { $in: ["confirmed", "rejected"] } },
-      { $expr: changedExpr }
+      { $expr: anyChangedOrReplacedExpr }
     ];
   }
 
@@ -173,27 +189,32 @@ export async function streamConfirmedAndRejectedExcel(
 
   const decorated = students.map((s) => {
     const changesSummary = buildChangesSummary(s);
-    const isChanged = changesSummary.length > 0;
+    const isReplaced = Boolean(s.isReplaced);
+    const isChanged = !isReplaced && changesSummary.length > 0;
     const isRejected = s.status === "rejected";
     const rowStatus = isRejected
       ? "Rejected"
-      : isChanged
-        ? "Changed"
-        : s.status === "confirmed"
-          ? "Confirmed"
-          : s.status === "absent"
-            ? "Not Coming"
-            : "Pending";
+      : isReplaced
+        ? "Replaced"
+        : isChanged
+          ? "Changed"
+          : s.status === "confirmed"
+            ? "Confirmed"
+            : s.status === "absent"
+              ? "Not Coming"
+              : "Pending";
     const sortRank =
       rowStatus === "Confirmed"
         ? 0
         : rowStatus === "Changed"
           ? 1
-          : rowStatus === "Pending"
+          : rowStatus === "Replaced"
             ? 2
-            : rowStatus === "Not Coming"
+            : rowStatus === "Pending"
               ? 3
-              : 4;
+              : rowStatus === "Not Coming"
+                ? 4
+                : 5;
     return {
       student: s,
       changesSummary,

@@ -53,17 +53,28 @@ function getConfirmationMeta(status) {
   return { label: "Pending", tone: "neutral" };
 }
 
+function isStudentReplaced(item) {
+  return Boolean(item?.isReplaced);
+}
+
 function hasStudentChanges(item) {
+  if (isStudentReplaced(item)) return false;
   const nameChanged = Boolean(item?.originalName && item.originalName !== item.name);
   const yobChanged = Boolean(item?.originalYob && item.originalYob !== item.yob);
   const bibChanged = Boolean(item?.originalStudentId && item.originalStudentId !== item.studentId);
-  return nameChanged || yobChanged || bibChanged || Boolean(item?.isReplaced);
+  return nameChanged || yobChanged || bibChanged;
 }
 
 function matchesStudentFilter(st, queryText, kpiFilter, includeSchool = false) {
-  if (kpiFilter === "confirmed" && (st.status !== "confirmed" || hasStudentChanges(st))) return false;
+  if (
+    kpiFilter === "confirmed" &&
+    (st.status !== "confirmed" || hasStudentChanges(st) || isStudentReplaced(st))
+  ) {
+    return false;
+  }
   if (kpiFilter === "rejected" && st.status !== "rejected") return false;
   if (kpiFilter === "changed" && !hasStudentChanges(st)) return false;
+  if (kpiFilter === "replaced" && !isStudentReplaced(st)) return false;
 
   const q = String(queryText || "").trim().toLowerCase();
   if (!q) return true;
@@ -205,8 +216,9 @@ export default function AdminDirectoryScreen() {
     queryKey: ["admin", "kpi-students", kpiFilter],
     queryFn: () =>
       listAllAdminFilteredStudents({
-        status: kpiFilter === "changed" ? "all" : kpiFilter,
+        status: kpiFilter === "changed" || kpiFilter === "replaced" ? "all" : kpiFilter,
         changedOnly: kpiFilter === "changed",
+        replacedOnly: kpiFilter === "replaced",
         unchangedOnly: kpiFilter === "confirmed"
       }),
     enabled: !selectedSchool && selectedCategoryId === "all" && kpiFilter !== "all",
@@ -222,6 +234,15 @@ export default function AdminDirectoryScreen() {
     [schoolsQuery.data]
   );
 
+  const replacedFallback = useMemo(
+    () =>
+      (schoolsQuery.data || []).reduce(
+        (acc, sc) => acc + (sc?.stats?.replaced || 0),
+        0
+      ),
+    [schoolsQuery.data]
+  );
+
   const allCategoryStudents = useMemo(
     () => [...(categoryStudentsQuery.data || [])].sort(sortByNameAsc),
     [categoryStudentsQuery.data]
@@ -231,19 +252,38 @@ export default function AdminDirectoryScreen() {
     let confirmed = 0;
     let rejected = 0;
     let changed = 0;
+    let replaced = 0;
     for (const st of allCategoryStudents) {
+      const studentReplaced = isStudentReplaced(st);
       const studentChanged = hasStudentChanges(st);
-      if (st.status === "confirmed" && !studentChanged) confirmed += 1;
+      if (st.status === "confirmed" && !studentChanged && !studentReplaced) confirmed += 1;
       else if (st.status === "rejected") rejected += 1;
-      if (studentChanged) changed += 1;
+      if (studentReplaced) replaced += 1;
+      else if (studentChanged) changed += 1;
     }
     return {
       totalStudents: allCategoryStudents.length,
       confirmed,
       rejected,
-      changed
+      changed,
+      replaced
     };
   }, [allCategoryStudents]);
+
+  const needsReplacedFallback =
+    Boolean(overviewQuery.data) && typeof overviewQuery.data.replaced !== "number";
+
+  const replacedFallbackStudentsQuery = useQuery({
+    queryKey: ["admin", "replaced-fallback"],
+    queryFn: () => listAllAdminFilteredStudents({ status: "all", replacedOnly: true }),
+    enabled: needsReplacedFallback,
+    placeholderData: (prev) => prev
+  });
+
+  const clientReplacedCount = useMemo(
+    () => (replacedFallbackStudentsQuery.data || []).filter(isStudentReplaced).length,
+    [replacedFallbackStudentsQuery.data]
+  );
 
   const isGlobalCategoryActive = !selectedSchool && selectedCategoryId !== "all";
 
@@ -253,7 +293,14 @@ export default function AdminDirectoryScreen() {
         totalStudents: overviewQuery.data?.totalStudents || 0,
         confirmed: overviewQuery.data?.confirmed || 0,
         rejected: overviewQuery.data?.rejected || 0,
-        changed: overviewQuery.data?.changed ?? changedFallback
+        changed:
+          typeof overviewQuery.data?.replaced === "number"
+            ? (overviewQuery.data?.changed ?? changedFallback)
+            : Math.max(0, (overviewQuery.data?.changed ?? changedFallback) - clientReplacedCount),
+        replaced:
+          typeof overviewQuery.data?.replaced === "number"
+            ? overviewQuery.data.replaced
+            : clientReplacedCount || replacedFallback
       };
 
   const trimmedSchoolFilter = searchText.trim().toLowerCase();
@@ -275,6 +322,11 @@ export default function AdminDirectoryScreen() {
 
   const changedInSchoolCount = useMemo(
     () => allSchoolStudents.filter(hasStudentChanges).length,
+    [allSchoolStudents]
+  );
+
+  const replacedInSchoolCount = useMemo(
+    () => allSchoolStudents.filter(isStudentReplaced).length,
     [allSchoolStudents]
   );
 
@@ -324,9 +376,11 @@ export default function AdminDirectoryScreen() {
         ? `Export ${categoryPrefix}Rejected`
         : kpiFilter === "changed"
           ? `Export ${categoryPrefix}Changed`
-          : selectedCategoryMeta
-            ? `Export ${selectedCategoryMeta.code}`
-            : "Export Excel";
+          : kpiFilter === "replaced"
+            ? `Export ${categoryPrefix}Replaced`
+            : selectedCategoryMeta
+              ? `Export ${selectedCategoryMeta.code}`
+              : "Export Excel";
 
   async function handleExportExcel(
     exportFilter = kpiFilter,
@@ -450,6 +504,9 @@ export default function AdminDirectoryScreen() {
             onRefresh={() => {
               overviewQuery.refetch();
               schoolsQuery.refetch();
+              if (needsReplacedFallback) {
+                replacedFallbackStudentsQuery.refetch();
+              }
               if (selectedSchool) {
                 schoolStudentsQuery.refetch();
               } else if (selectedCategoryId !== "all") {
@@ -509,6 +566,9 @@ export default function AdminDirectoryScreen() {
                 handleExportExcel("rejected", selectedSchool, "card-rejected", selectedCategoryId)
               }
             />
+          </View>
+
+          <View style={styles.kpiRow}>
             <KpiStatCard
               label="Changed"
               value={overview.changed}
@@ -521,6 +581,20 @@ export default function AdminDirectoryScreen() {
               onPress={() => handleToggleKpiFilter("changed")}
               onExport={() =>
                 handleExportExcel("changed", selectedSchool, "card-changed", selectedCategoryId)
+              }
+            />
+            <KpiStatCard
+              label="Replaced"
+              value={overview.replaced}
+              valueColor="#7c3aed"
+              cardStyle={styles.kpiCardFlex}
+              active={kpiFilter === "replaced"}
+              activeStyle={styles.kpiCardActiveReplaced}
+              exporting={exportingKey === "card-replaced"}
+              disabled={isExporting}
+              onPress={() => handleToggleKpiFilter("replaced")}
+              onExport={() =>
+                handleExportExcel("replaced", selectedSchool, "card-replaced", selectedCategoryId)
               }
             />
           </View>
@@ -575,7 +649,8 @@ export default function AdminDirectoryScreen() {
                 {selectedSchool.area ? `${selectedSchool.area} • ` : ""}
                 {allSchoolStudents.length} Athlete
                 {allSchoolStudents.length === 1 ? "" : "s"}
-                {changedInSchoolCount > 0 ? ` • ${changedInSchoolCount} Changed` : ""} (A–Z)
+                {changedInSchoolCount > 0 ? ` • ${changedInSchoolCount} Changed` : ""}
+                {replacedInSchoolCount > 0 ? ` • ${replacedInSchoolCount} Replaced` : ""} (A–Z)
               </Text>
             </View>
 
@@ -600,7 +675,7 @@ export default function AdminDirectoryScreen() {
               ) : null}
             </View>
 
-            {changedInSchoolCount > 0 ? (
+            {changedInSchoolCount > 0 || replacedInSchoolCount > 0 ? (
               <View style={styles.filterPillsRow}>
                 <Pressable
                   style={[
@@ -618,22 +693,42 @@ export default function AdminDirectoryScreen() {
                     All ({allSchoolStudents.length})
                   </Text>
                 </Pressable>
-                <Pressable
-                  style={[
-                    styles.filterPill,
-                    kpiFilter === "changed" && styles.filterPillActive
-                  ]}
-                  onPress={() => setKpiFilter("changed")}
-                >
-                  <Text
+                {changedInSchoolCount > 0 ? (
+                  <Pressable
                     style={[
-                      styles.filterPillText,
-                      kpiFilter === "changed" && styles.filterPillTextActive
+                      styles.filterPill,
+                      kpiFilter === "changed" && styles.filterPillActive
                     ]}
+                    onPress={() => setKpiFilter("changed")}
                   >
-                    Changed ({changedInSchoolCount})
-                  </Text>
-                </Pressable>
+                    <Text
+                      style={[
+                        styles.filterPillText,
+                        kpiFilter === "changed" && styles.filterPillTextActive
+                      ]}
+                    >
+                      Changed ({changedInSchoolCount})
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {replacedInSchoolCount > 0 ? (
+                  <Pressable
+                    style={[
+                      styles.filterPill,
+                      kpiFilter === "replaced" && styles.filterPillActive
+                    ]}
+                    onPress={() => setKpiFilter("replaced")}
+                  >
+                    <Text
+                      style={[
+                        styles.filterPillText,
+                        kpiFilter === "replaced" && styles.filterPillTextActive
+                      ]}
+                    >
+                      Replaced ({replacedInSchoolCount})
+                    </Text>
+                  </Pressable>
+                ) : null}
               </View>
             ) : null}
 
@@ -748,7 +843,8 @@ export default function AdminDirectoryScreen() {
                   { key: "all", label: `All (${categoryStats.totalStudents})` },
                   { key: "confirmed", label: `Confirmed (${categoryStats.confirmed})` },
                   { key: "rejected", label: `Rejected (${categoryStats.rejected})` },
-                  { key: "changed", label: `Changed (${categoryStats.changed})` }
+                  { key: "changed", label: `Changed (${categoryStats.changed})` },
+                  { key: "replaced", label: `Replaced (${categoryStats.replaced})` }
                 ].map((tab) => (
                   <Pressable
                     key={tab.key}
@@ -779,7 +875,9 @@ export default function AdminDirectoryScreen() {
                   ? "Rejected"
                   : kpiFilter === "changed"
                     ? "Changed"
-                    : "All"}{" "}
+                    : kpiFilter === "replaced"
+                      ? "Replaced"
+                      : "All"}{" "}
               Athletes ({isFlatStudentsLoading ? "..." : displayedFlatStudents.length}) • A–Z
             </Text>
 
@@ -892,6 +990,7 @@ export default function AdminDirectoryScreen() {
                     const pending = stats.pending || 0;
                     const rejected = stats.rejected || 0;
                     const changed = stats.changed || 0;
+                    const replaced = stats.replaced || 0;
 
                     return (
                       <Pressable
@@ -924,6 +1023,9 @@ export default function AdminDirectoryScreen() {
                           ) : null}
                           {changed > 0 ? (
                             <StatusBadge label={`${changed} Changed`} tone="warning" />
+                          ) : null}
+                          {replaced > 0 ? (
+                            <StatusBadge label={`${replaced} Replaced`} tone="replaced" />
                           ) : null}
                           {rejected > 0 ? (
                             <StatusBadge label={`${rejected} Rejected`} tone="danger" />
@@ -1230,7 +1332,9 @@ function AdminStudentDetailCard({
   const hasNameChange = Boolean(item.originalName && item.originalName !== item.name);
   const hasYobChange = Boolean(item.originalYob && item.originalYob !== item.yob);
   const hasBibChange = Boolean(item.originalStudentId && item.originalStudentId !== item.studentId);
-  const anyChange = hasNameChange || hasYobChange || hasBibChange;
+  const isReplaced = Boolean(item.isReplaced);
+  const hasDiff = hasNameChange || hasYobChange || hasBibChange;
+  const anyChange = !isReplaced && hasDiff;
   const confMeta = getConfirmationMeta(item.status);
   const aadhaarDoc = item.documents?.aadhaar;
   const idCardDoc = item.documents?.idCard;
@@ -1240,11 +1344,13 @@ function AdminStudentDetailCard({
   const cardToneStyle =
     item.status === "rejected"
       ? styles.studentCardRejected
-      : item.status === "confirmed" && anyChange
-        ? styles.studentCardChanged
-        : item.status === "confirmed"
-          ? styles.studentCardConfirmed
-          : null;
+      : isReplaced
+        ? styles.studentCardReplaced
+        : item.status === "confirmed" && anyChange
+          ? styles.studentCardChanged
+          : item.status === "confirmed"
+            ? styles.studentCardConfirmed
+            : null;
 
   return (
     <View style={[styles.studentCard, cardToneStyle]}>
@@ -1263,7 +1369,7 @@ function AdminStudentDetailCard({
         <EventIdChip studentId={item.studentId} />
       </View>
 
-      {anyChange ? (
+      {hasDiff ? (
         <View style={styles.diffBox}>
           {hasNameChange ? (
             <>
@@ -1272,7 +1378,9 @@ function AdminStudentDetailCard({
                 <Text style={styles.diffOriginal}>{item.originalName}</Text>
               </View>
               <View style={styles.diffRow}>
-                <Text style={styles.diffLabel}>Changed</Text>
+                <Text style={styles.diffLabel}>
+                  {isReplaced ? "Replaced" : "Changed"}
+                </Text>
                 <Text style={styles.diffChanged}>{item.name}</Text>
               </View>
             </>
@@ -1306,12 +1414,12 @@ function AdminStudentDetailCard({
           tone="neutral"
         />
         <StatusBadge label={confMeta.label} tone={confMeta.tone} />
-        {item.isReplaced ? <StatusBadge label="Replaced" tone="warning" /> : null}
+        {isReplaced ? <StatusBadge label="Replaced" tone="replaced" /> : null}
         {anyChange ? <StatusBadge label="Changed" tone="warning" /> : null}
       </View>
 
-      {item.isReplaced && item.replacementReason ? (
-        <Text style={[styles.rejectReasonText, { color: "#b45309" }]}>
+      {isReplaced && item.replacementReason ? (
+        <Text style={[styles.rejectReasonText, { color: "#6d28d9" }]}>
           Replacement Reason: {item.replacementReason}
         </Text>
       ) : null}
@@ -1464,6 +1572,11 @@ const styles = StyleSheet.create({
     borderColor: "#d97706",
     borderWidth: 1.5,
     backgroundColor: "#fff7ed"
+  },
+  kpiCardActiveReplaced: {
+    borderColor: "#7c3aed",
+    borderWidth: 1.5,
+    backgroundColor: "#f5f3ff"
   },
   kpiLabel: {
     flexShrink: 1,
@@ -1696,6 +1809,11 @@ const styles = StyleSheet.create({
   studentCardChanged: {
     backgroundColor: "#ffedd5",
     borderColor: "#fdba74",
+    borderWidth: 1.5
+  },
+  studentCardReplaced: {
+    backgroundColor: "#f3e8ff",
+    borderColor: "#c084fc",
     borderWidth: 1.5
   },
   studentCardRejected: {

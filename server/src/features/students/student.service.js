@@ -718,6 +718,7 @@ export async function buildAdminStudentFilter({
   categoryId = "all",
   search = "",
   changedOnly = false,
+  replacedOnly = false,
   unchangedOnly = false
 } = {}) {
   const filter = {};
@@ -733,19 +734,26 @@ export async function buildAdminStudentFilter({
     filter.status = status;
   }
 
-  const changedExpr = {
+  const fieldChangedExpr = {
     $or: [
       { $ne: ["$name", "$originalName"] },
       { $ne: ["$yob", "$originalYob"] },
-      { $ne: ["$studentId", "$originalStudentId"] },
-      { $eq: ["$isReplaced", true] }
+      { $ne: ["$studentId", "$originalStudentId"] }
     ]
   };
+  const anyChangedOrReplacedExpr = {
+    $or: [{ $eq: ["$isReplaced", true] }, fieldChangedExpr]
+  };
+  const changedOnlyExpr = {
+    $and: [{ $ne: ["$isReplaced", true] }, fieldChangedExpr]
+  };
 
-  if (changedOnly) {
-    filter.$expr = changedExpr;
+  if (replacedOnly) {
+    filter.isReplaced = true;
+  } else if (changedOnly) {
+    filter.$expr = changedOnlyExpr;
   } else if (unchangedOnly) {
-    filter.$expr = { $not: changedExpr };
+    filter.$expr = { $not: anyChangedOrReplacedExpr };
   }
 
   if (categoryId && categoryId !== "all") {
@@ -893,12 +901,21 @@ export async function listAdminDirectory({
   categoryId = "all",
   search = "",
   changedOnly = false,
+  replacedOnly = false,
   unchangedOnly = false
 } = {}) {
   const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
   const safeLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 25));
 
-  const filter = await buildAdminStudentFilter({ schoolId, status, categoryId, search, changedOnly, unchangedOnly });
+  const filter = await buildAdminStudentFilter({
+    schoolId,
+    status,
+    categoryId,
+    search,
+    changedOnly,
+    replacedOnly,
+    unchangedOnly
+  });
   const total = await Student.countDocuments(filter);
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
   const boundedPage = Math.min(safePage, totalPages);

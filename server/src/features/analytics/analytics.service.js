@@ -7,13 +7,18 @@ import { Student } from "../students/student.model.js";
  * Computes global Admin dashboard KPIs across all schools, students, and alerts.
  */
 export async function getAdminOverview() {
-  const changedCondition = {
+  const fieldChangedCondition = {
     $or: [
       { $ne: ["$name", "$originalName"] },
       { $ne: ["$yob", "$originalYob"] },
-      { $ne: ["$studentId", "$originalStudentId"] },
-      { $eq: ["$isReplaced", true] }
+      { $ne: ["$studentId", "$originalStudentId"] }
     ]
+  };
+  const anyChangedOrReplacedCondition = {
+    $or: [{ $eq: ["$isReplaced", true] }, fieldChangedCondition]
+  };
+  const changedOnlyCondition = {
+    $and: [{ $ne: ["$isReplaced", true] }, fieldChangedCondition]
   };
 
   const [
@@ -22,6 +27,7 @@ export async function getAdminOverview() {
     statusAgg,
     confirmedWithoutChangesCount,
     changedCount,
+    replacedCount,
     unresolvedMajorNameChanges,
     totalNameEdits
   ] = await Promise.all([
@@ -30,11 +36,12 @@ export async function getAdminOverview() {
     Student.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
     Student.countDocuments({
       status: "confirmed",
-      $expr: { $not: changedCondition }
+      $expr: { $not: anyChangedOrReplacedCondition }
     }),
     Student.countDocuments({
-      $expr: changedCondition
+      $expr: changedOnlyCondition
     }),
+    Student.countDocuments({ isReplaced: true }),
     Student.countDocuments({ nameChangeSeverity: "major", nameChangeResolved: false }),
     Student.countDocuments({ nameChangeSeverity: { $in: ["minor", "major"] } })
   ]);
@@ -45,7 +52,8 @@ export async function getAdminOverview() {
     pending: 0,
     absent: 0,
     rejected: 0,
-    changed: changedCount || 0
+    changed: changedCount || 0,
+    replaced: replacedCount || 0
   };
 
   let rawConfirmedTotal = 0;

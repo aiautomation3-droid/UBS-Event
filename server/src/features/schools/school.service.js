@@ -208,15 +208,25 @@ export async function listAdminSchools({ spellingStatus = "all", search = "" } =
             $sum: {
               $cond: [
                 {
-                  $or: [
-                    { $ne: ["$name", "$originalName"] },
-                    { $ne: ["$yob", "$originalYob"] },
-                    { $ne: ["$studentId", "$originalStudentId"] }
+                  $and: [
+                    { $ne: ["$isReplaced", true] },
+                    {
+                      $or: [
+                        { $ne: ["$name", "$originalName"] },
+                        { $ne: ["$yob", "$originalYob"] },
+                        { $ne: ["$studentId", "$originalStudentId"] }
+                      ]
+                    }
                   ]
                 },
                 1,
                 0
               ]
+            }
+          },
+          replacedCount: {
+            $sum: {
+              $cond: [{ $eq: ["$isReplaced", true] }, 1, 0]
             }
           }
         }
@@ -229,7 +239,15 @@ export async function listAdminSchools({ spellingStatus = "all", search = "" } =
   for (const row of studentAgg) {
     const key = String(row._id.schoolId);
     if (!statsMap.has(key)) {
-      statsMap.set(key, { total: 0, confirmed: 0, pending: 0, absent: 0, rejected: 0, changed: 0 });
+      statsMap.set(key, {
+        total: 0,
+        confirmed: 0,
+        pending: 0,
+        absent: 0,
+        rejected: 0,
+        changed: 0,
+        replaced: 0
+      });
     }
     const bucket = statsMap.get(key);
     if (row._id.status in bucket) {
@@ -237,6 +255,7 @@ export async function listAdminSchools({ spellingStatus = "all", search = "" } =
     }
     bucket.total += row.count;
     bucket.changed += row.changedCount || 0;
+    bucket.replaced += row.replacedCount || 0;
   }
 
   const teachersBySchool = new Map();
@@ -260,7 +279,8 @@ export async function listAdminSchools({ spellingStatus = "all", search = "" } =
       pending: 0,
       absent: 0,
       rejected: 0,
-      changed: 0
+      changed: 0,
+      replaced: 0
     };
     return {
       ...sc,
